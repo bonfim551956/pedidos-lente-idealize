@@ -278,7 +278,7 @@ export default async function handler(req, res) {
     res.status(r.status).json(r.corpo)
   } catch (e) {
     console.error('Falha geral:', e.message)
-    res.status(500).json({ erro: 'falha geral' })
+    res.status(500).json({ erro: 'falha geral', detalhe: String(e.message || e).replace(/\s+/g, ' ').slice(0, 400) })
   } finally {
     await navegador?.close().catch(() => {}); navegador = null
   }
