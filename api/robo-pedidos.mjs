@@ -202,15 +202,8 @@ async function fazer(p, R) {
 
   // 2. Receita
   await aba('Receita')
-  // com "ambos os olhos" marcado, escolher a lente do OD já copia para o OE (escolher o OE depois apaga o OD)
+  // 1º o grau (mexer no grau apaga a lente escolhida), depois a lente
   for (const o of ['OD', 'OE']) {
-    if (o === 'OD') {
-    await escolher('tipo' + o, tipoCod, 'tipo ' + o)
-    await page.waitForTimeout(1500)
-    await escolherProduto('linha' + o, p.braslab_produto)
-    await page.waitForTimeout(1500)
-    anota(`lentes depois de ${o}: ${await estadoLentes()}`)
-    }
     const x = rx(o)
     await preencher('#longeEsferico' + o, grau(x.esf ?? 0), 'esférico ' + o)
     await preencher('#longeCilindrico' + o, x.cil ? grau(x.cil) : '', 'cilíndrico ' + o)
@@ -219,6 +212,13 @@ async function fazer(p, R) {
     await preencher('#dnp' + o, x.dnp, 'DNP ' + o)
     await preencher('#altura' + o, x.alt, 'altura ' + o)
   }
+  await page.waitForTimeout(1500)
+  // com "ambos os olhos" marcado, escolher a lente do OD já copia para o OE (escolher o OE depois apaga o OD)
+  await escolher('tipoOD', tipoCod, 'tipo OD')
+  await page.waitForTimeout(1500)
+  await escolherProduto('linhaOD', p.braslab_produto)
+  await page.waitForTimeout(2000)
+  anota(`lentes antes de incluir: ${await estadoLentes()}`)
   await foto('2a Receita antes de incluir')
   const incluir = page.getByText(/INCLUIR\s*\/?\s*ATUALIZAR PRODUTO/i)
   if (await incluir.count()) { await incluir.first().click().catch(() => {}); await page.waitForTimeout(2500); anota('clicou INCLUIR/ATUALIZAR PRODUTO') }
@@ -232,8 +232,15 @@ async function fazer(p, R) {
   await aba('Serviços')
   anota('serviços na página: ' + await page.evaluate(() => [...document.querySelectorAll('input,select,textarea,button,a,[onclick]')].filter((e) => /servi/i.test((e.id || '') + (e.name || '') + (e.placeholder || '') + (e.getAttribute('onclick') || '') + (e.className || ''))).slice(0, 30).map((e) => `${e.tagName}#${e.id || ''}[${e.name || ''}] ph=${(e.placeholder || '').slice(0, 30)} vis=${!!e.offsetParent} oc=${(e.getAttribute('onclick') || '').slice(0, 50)}`).join(' | ')).catch((x) => 'erro ' + x.message))
   if (servico) {
-    await preencher('#inputSearchServico', servico, 'busca serviço')
-    await page.waitForTimeout(2500)
+    // abre a lista de serviços de tratamento (ícone do portal) e busca pelo nome
+    const ab = await page.evaluate(() => { if (typeof window.buscarServicos !== 'function') return 'função buscarServicos não existe'; window.buscarServicos('T', false); return 'ok' }).catch((x) => 'erro ' + x.message)
+    anota('abrir serviços (T): ' + ab)
+    await page.waitForTimeout(3000)
+    const busca = page.locator('#inputSearchServico')
+    if (await busca.isVisible().catch(() => false)) { await busca.fill(servico); await busca.press('Enter').catch(() => {}); await page.waitForTimeout(2500) }
+    else anota('campo de busca de serviço continua escondido')
+    anota('lista de serviços: ' + await page.evaluate(() => { const m = [...document.querySelectorAll('.modal.show, .modal.in, [id*=ervico]')].find((e) => e.offsetParent); return m ? m.innerText.replace(/\s+/g, ' ').slice(0, 600) : 'nenhuma janela de serviços visível' }).catch((x) => 'erro ' + x.message))
+    await foto('3a Serviços lista')
     const item = page.getByText(new RegExp(servico.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'))
     const n = await item.count()
     anota(`serviço "${servico}": ${n} resultado(s) na tela`)
