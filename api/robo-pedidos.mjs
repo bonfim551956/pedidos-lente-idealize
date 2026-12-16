@@ -202,12 +202,15 @@ async function fazer(p, R) {
 
   // 2. Receita
   await aba('Receita')
+  // com "ambos os olhos" marcado, escolher a lente do OD já copia para o OE (escolher o OE depois apaga o OD)
   for (const o of ['OD', 'OE']) {
+    if (o === 'OD') {
     await escolher('tipo' + o, tipoCod, 'tipo ' + o)
     await page.waitForTimeout(1500)
     await escolherProduto('linha' + o, p.braslab_produto)
     await page.waitForTimeout(1500)
     anota(`lentes depois de ${o}: ${await estadoLentes()}`)
+    }
     const x = rx(o)
     await preencher('#longeEsferico' + o, grau(x.esf ?? 0), 'esférico ' + o)
     await preencher('#longeCilindrico' + o, x.cil ? grau(x.cil) : '', 'cilíndrico ' + o)
@@ -227,7 +230,7 @@ async function fazer(p, R) {
 
   // 3. Serviços
   await aba('Serviços')
-  anota('seção serviços: ' + await page.evaluate(() => { const h = [...document.querySelectorAll('h1,h2,h3,h4,h5,div,span')].find((e) => e.childElementCount === 0 && /^\s*Servi[çc]os\s*$/.test(e.textContent)); let c = h; for (let i = 0; i < 4 && c && c.parentElement; i++) c = c.parentElement; if (!c) return 'não achei'; const cl = [...c.querySelectorAll('a,button,input,[onclick],img')].slice(0, 25).map((e) => `${e.tagName}#${e.id || ''}.${String(e.className).slice(0, 30)}:${(e.getAttribute('onclick') || '').slice(0, 60)}:${(e.innerText || e.alt || e.title || '').slice(0, 30)}`); return (c.innerText || '').replace(/\s+/g, ' ').slice(0, 500) + ' || ' + cl.join(' | ') }).catch((x) => 'erro ' + x.message))
+  anota('serviços na página: ' + await page.evaluate(() => [...document.querySelectorAll('input,select,textarea,button,a,[onclick]')].filter((e) => /servi/i.test((e.id || '') + (e.name || '') + (e.placeholder || '') + (e.getAttribute('onclick') || '') + (e.className || ''))).slice(0, 30).map((e) => `${e.tagName}#${e.id || ''}[${e.name || ''}] ph=${(e.placeholder || '').slice(0, 30)} vis=${!!e.offsetParent} oc=${(e.getAttribute('onclick') || '').slice(0, 50)}`).join(' | ')).catch((x) => 'erro ' + x.message))
   if (servico) {
     await preencher('#inputSearchServico', servico, 'busca serviço')
     await page.waitForTimeout(2500)
