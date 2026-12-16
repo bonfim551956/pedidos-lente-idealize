@@ -156,6 +156,17 @@ async function escolherProduto(id, nome) {
   return r.ok
 }
 
+// estado dos campos de lente (tipo, código e linha) dos dois olhos
+async function estadoLentes() {
+  return page.evaluate(() => ['OD', 'OE'].map((o) => { const g = (id) => document.getElementById(id); const l = g('linha' + o)
+    return `${o} tipo=${g('tipo' + o)?.value || ''} cod=${g('codigo' + o)?.value || ''} linha=${l?.value || ''}(${l?.options.length || 0} opções)` }).join(' · ')).catch((x) => 'erro ' + x.message)
+}
+// fecha o aviso do portal (SweetAlert), anotando o texto dele
+async function fecharAlerta(onde) {
+  const t = await page.evaluate(() => { const m = document.querySelector('.swal2-popup, .swal-modal, .sweet-alert'); return m && m.offsetParent !== null ? m.innerText.replace(/\s+/g, ' ').slice(0, 200) : '' }).catch(() => '')
+  if (t) { anota(`aviso do portal (${onde}): ${t}`); await page.locator('.swal2-confirm, .swal-button, .confirm').first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(500) }
+}
+
 async function fazer(p, R) {
   passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0
   const rx = (o) => (p.receita || []).find((x) => x.olho === o) || {}
@@ -195,6 +206,8 @@ async function fazer(p, R) {
     await escolher('tipo' + o, tipoCod, 'tipo ' + o)
     await page.waitForTimeout(1500)
     await escolherProduto('linha' + o, p.braslab_produto)
+    await page.waitForTimeout(1500)
+    anota(`lentes depois de ${o}: ${await estadoLentes()}`)
     const x = rx(o)
     await preencher('#longeEsferico' + o, grau(x.esf ?? 0), 'esférico ' + o)
     await preencher('#longeCilindrico' + o, x.cil ? grau(x.cil) : '', 'cilíndrico ' + o)
@@ -203,14 +216,18 @@ async function fazer(p, R) {
     await preencher('#dnp' + o, x.dnp, 'DNP ' + o)
     await preencher('#altura' + o, x.alt, 'altura ' + o)
   }
+  await foto('2a Receita antes de incluir')
   const incluir = page.getByText(/INCLUIR\s*\/?\s*ATUALIZAR PRODUTO/i)
   if (await incluir.count()) { await incluir.first().click().catch(() => {}); await page.waitForTimeout(2500); anota('clicou INCLUIR/ATUALIZAR PRODUTO') }
   else anota('botão INCLUIR/ATUALIZAR PRODUTO não encontrado')
   await foto('2 Receita')
+  await fecharAlerta('incluir produto')
+  anota(`lentes depois de incluir: ${await estadoLentes()}`)
   const inv2 = await inventario()
 
   // 3. Serviços
   await aba('Serviços')
+  anota('seção serviços: ' + await page.evaluate(() => { const h = [...document.querySelectorAll('h1,h2,h3,h4,h5,div,span')].find((e) => e.childElementCount === 0 && /^\s*Servi[çc]os\s*$/.test(e.textContent)); let c = h; for (let i = 0; i < 4 && c && c.parentElement; i++) c = c.parentElement; if (!c) return 'não achei'; const cl = [...c.querySelectorAll('a,button,input,[onclick],img')].slice(0, 25).map((e) => `${e.tagName}#${e.id || ''}.${String(e.className).slice(0, 30)}:${(e.getAttribute('onclick') || '').slice(0, 60)}:${(e.innerText || e.alt || e.title || '').slice(0, 30)}`); return (c.innerText || '').replace(/\s+/g, ' ').slice(0, 500) + ' || ' + cl.join(' | ') }).catch((x) => 'erro ' + x.message))
   if (servico) {
     await preencher('#inputSearchServico', servico, 'busca serviço')
     await page.waitForTimeout(2500)
