@@ -130,6 +130,16 @@ dialog::backdrop{background:rgba(15,15,15,.5)}
       <div><button class="btn" type="button" id="eqNova">+ NOVA EQUIVALÊNCIA</button></div>
     </section>
     <section class="card">
+      <h2 style="font-size:20px">REGRAS DO ROBÔ DE PEDIDOS</h2>
+      <p class="muted" style="margin:0">O ROBÔ SEGUE ESTAS REGRAS AO MONTAR O PEDIDO NA BRASLAB.</p>
+      <div class="grid3" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">
+        <div class="fld"><label for="rMulti">MULTIFOCAL: MARCAS EM ORDEM DE PRIORIDADE (UMA POR LINHA)</label><textarea id="rMulti" rows="3"></textarea><span class="muted">PROCURA A PRIMEIRA COM A MESMA ESPECIFICAÇÃO; SE NENHUMA SERVIR, PARA E AVISA.</span></div>
+        <div class="fld"><label for="rAR">SERVIÇO ADICIONADO QUANDO A LENTE TEM ANTIRREFLEXO</label><input id="rAR"></div>
+        <div class="fld"><label for="rARid">PALAVRAS QUE INDICAM ANTIRREFLEXO NA LENTE DO PDV (UMA POR LINHA)</label><textarea id="rARid" rows="3"></textarea></div>
+      </div>
+      <div class="rodape"><span class="muted" id="rInfo"></span><button type="button" class="btn pri" id="rSalvar">SALVAR REGRAS</button></div>
+    </section>
+    <section class="card">
       <h2 style="font-size:20px">IMAGENS DOS MODELOS DE ARMAÇÃO</h2>
       <p class="muted" style="margin:0">IMAGENS COPIADAS DO PORTAL DA BRASLAB. SE O LABORATÓRIO MUDAR ALGUMA, TROQUE AQUI (PNG OU JPG ATÉ 250 KB).</p>
       <div class="modelos" id="imgLista"></div>
@@ -212,11 +222,13 @@ function iniciar(){
   $('#quem').textContent=(U.n||U.u).toUpperCase()+' · '+U.r.toUpperCase()+' · SÃO VICENTE';
   $('#dlBraslab').innerHTML=BRASLAB_VS.map(n=>`<option value="${esc(n)}">`).join('');
   document.querySelectorAll('nav.abas button').forEach(b=>b.onclick=()=>abrirAba(b.dataset.aba));
+  if(!APROVA.includes(U.r))$('nav.abas').classList.add('hide');
   $('#recarregar').onclick=()=>carregar(true);$('#busca').oninput=desenharLista;
   api('armacao_modelos?select=modelo,imagem').then(l=>{(l||[]).forEach(x=>IMG[x.modelo]=x.imagem);if(RASC)desenharDetalhe();if(!$('#abaEquiv').classList.contains('hide'))desenharImgs();}).catch(()=>{});
   carregar();setInterval(()=>{if(!RASC)carregar();},60000);
 }
 function abrirAba(a){
+  if(a==='equiv'&&!APROVA.includes(U.r))a='pedidos';
   document.querySelectorAll('nav.abas button').forEach(b=>b.setAttribute('aria-current',String(b.dataset.aba===a)));
   $('#abaPedidos').classList.toggle('hide',a!=='pedidos');$('#abaEquiv').classList.toggle('hide',a!=='equiv');
   if(a==='equiv')carregarEq();
@@ -276,7 +288,8 @@ function desenharDetalhe(){
       <div><div class="muted">VENDA DO PDV · ORDEM DE COMPRA NA BRASLAB: OS ${esc(p.os)}</div>
       <h1 style="font-size:24px">OS ${esc(p.os)}${p.letra&&p.letra!=='A'?' '+esc(p.letra):''} · ÓCULOS ${p.oculos} · ${esc(p.cliente||'')}</h1>
       <div class="muted">CONSULTOR ${esc(p.vendedor||'—')} · VENDA EM ${p.dt_venda?p.dt_venda.split('-').reverse().join('/'):'—'}</div></div>
-      <span class="st st-${st}" style="font-size:14px">${ROT[st]}</span>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span class="st st-${st}" style="font-size:14px">${ROT[st]}</span>
+      ${p.valor_venda!=null?`<div style="text-align:right"><div class="muted">VALOR DA VENDA</div><strong style="font-size:20px">${Number(p.valor_venda).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong></div>`:''}</div>
     </div>
     <ol class="etapas">${et.map(([n,s])=>`<li class="${s===1?'feito':s===0?'agora':''}">${n}${s===1?' ✓':''}</li>`).join('')}</ol>
     ${st==='DEVOLVIDO'?`<div class="aviso vm"><strong>DEVOLVIDO:</strong> ${esc(p.devolvido_motivo||'')} — ${esc(p.devolvido_por||'')}</div>`:''}
@@ -294,12 +307,12 @@ function desenharDetalhe(){
   </section>
 
   <section class="card">
-    <div class="rodape"><h2 style="font-size:18px">2. LENTE</h2><span class="muted">O PRODUTO DA BRASLAB É ESCOLHIDO POR QUEM FAZ O PEDIDO</span></div>
+    <div class="rodape"><h2 style="font-size:18px">2. LENTE</h2><span class="muted">${APROVA.includes(U.r)?'O PRODUTO DA BRASLAB É ESCOLHIDO POR QUEM FAZ O PEDIDO':'CONFIRA SE É A LENTE DA RECEITA. SE ESTIVER ERRADA, CORRIJA NA OS DO PDV'}</span></div>
     <div class="grid3" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
       <div style="padding:12px;border-radius:8px;background:#F5F5F5"><div class="muted">ESCOLHIDA NA VENDA (PDV)</div><strong>${esc(p.lente_pdv||'—')}</strong></div>
-      <div class="fld"><label for="bTipo">TIPO NA BRASLAB</label><select id="bTipo" ${desL}><option value="">SELECIONE</option>${TIPOS_PRODUTO.map(t=>`<option ${p.braslab_tipo===t?'selected':''}>${t}</option>`).join('')}</select></div>
+      ${APROVA.includes(U.r)?`<div class="fld"><label for="bTipo">TIPO NA BRASLAB</label><select id="bTipo" ${desL}><option value="">SELECIONE</option>${TIPOS_PRODUTO.map(t=>`<option ${p.braslab_tipo===t?'selected':''}>${t}</option>`).join('')}</select></div>
       <div class="fld"><label for="bProd">PRODUTO NA BRASLAB</label><input id="bProd" list="dlBraslab" value="${esc(p.braslab_produto||'')}" ${desL}></div>
-      <div class="fld"><label for="bValor">VALOR NA BRASLAB (R$)</label><input id="bValor" inputmode="decimal" value="${esc(fmt(p.braslab_valor))}" ${desL}></div>
+      <div class="fld"><label for="bValor">VALOR NA BRASLAB (R$)</label><input id="bValor" inputmode="decimal" value="${esc(fmt(p.braslab_valor))}" ${desL}></div>`:''}
     </div>
     ${el?`<div><button type="button" class="btn min" id="salvarEq">SALVAR COMO EQUIVALÊNCIA DESTA LENTE</button> <span class="muted">PRÓXIMOS PEDIDOS COM ESTA LENTE JÁ CHEGAM PREENCHIDOS.</span></div>`:''}
   </section>
@@ -360,7 +373,7 @@ function ligarDetalhe(){
 function desenharAcoes(){
   const p=RASC,a=[],ed=editavel(),falta=pendencias(p);
   if(ed){
-    a.push(`<button type="button" class="btn perigo" id="aDevolver">DEVOLVER À LOJA</button>`);
+    if(APROVA.includes(U.r))a.push(`<button type="button" class="btn perigo" id="aDevolver">DEVOLVER À LOJA</button>`);
     a.push(`<button type="button" class="btn" id="aSalvar">SALVAR</button>`);
     a.push(`<button type="button" class="btn pri" id="aEnviar" ${falta.length?'disabled':''}>ENVIAR PARA APROVAÇÃO</button>`);
   }
@@ -443,8 +456,25 @@ function trocarImg(n,arq){
       IMG[n]=rd.result;desenharImgs();toast('IMAGEM DO MODELO '+n+' ATUALIZADA');}catch(e){toast('NÃO FOI POSSÍVEL SALVAR A IMAGEM.');}
   };rd.readAsDataURL(arq);
 }
+const linhas=v=>String(v||'').split('\n').map(x=>x.trim().toUpperCase()).filter(Boolean);
+async function carregarRegras(){
+  try{const l=await api('robo_regras?select=chave,valor,atualizado_por,updated_at');const R={};(l||[]).forEach(x=>R[x.chave]=x);
+    $('#rMulti').value=(R.multifocal_prioridade?.valor||[]).join('\n');$('#rAR').value=R.servico_antirreflexo?.valor||'';
+    $('#rARid').value=(R.antirreflexo_identifica?.valor||[]).join('\n');
+    const u=R.multifocal_prioridade;$('#rInfo').textContent=u?'ÚLTIMA ALTERAÇÃO: '+(u.atualizado_por||'')+' · '+new Date(u.updated_at).toLocaleString('pt-BR'):'';
+  }catch(e){$('#rInfo').textContent='NÃO FOI POSSÍVEL CARREGAR AS REGRAS.';}
+}
+async function salvarRegras(){
+  if(!APROVA.includes(U.r)){toast('SÓ SUPERVISOR OU DIRETOR ALTERA AS REGRAS DO ROBÔ.');return;}
+  const quem=(U.n||U.u).toUpperCase(),multi=linhas($('#rMulti').value),ar=up($('#rAR').value),arid=linhas($('#rARid').value);
+  if(!multi.length){toast('INFORME AO MENOS UMA MARCA PARA MULTIFOCAL.');return;}
+  try{await api('robo_regras?on_conflict=chave',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify([
+      {chave:'multifocal_prioridade',valor:multi,atualizado_por:quem},{chave:'servico_antirreflexo',valor:ar,atualizado_por:quem},{chave:'antirreflexo_identifica',valor:arid,atualizado_por:quem}])});
+    toast('REGRAS SALVAS');carregarRegras();}catch(e){toast('NÃO FOI POSSÍVEL SALVAR AS REGRAS.');}
+}
 async function carregarEq(){
-  desenharImgs();
+  desenharImgs();carregarRegras();
+  $('#rSalvar').onclick=salvarRegras;['#rMulti','#rAR','#rARid'].forEach(id=>$(id).disabled=!APROVA.includes(U.r));
   try{EQ=await api('lente_equivalencia?order=lente_pdv.asc');}catch(e){EQ=[];}
   const tem=new Set(EQ.map(e=>e.lente_pdv));
   const sem=[...new Set(PED.map(p=>p.lente_pdv).filter(l=>l&&!tem.has(l)))];
