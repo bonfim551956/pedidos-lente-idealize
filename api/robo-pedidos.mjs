@@ -8,6 +8,8 @@
 // O log só mostra contagens: nenhum dado de cliente, nenhuma senha.
 import { chromium } from 'playwright-core'
 import chromiumBin from '@sparticuz/chromium'
+// a Vercel roda em Amazon Linux 2023: avisa o pacote do Chromium para extrair as bibliotecas desse sistema
+process.env.AWS_LAMBDA_JS_RUNTIME ||= 'nodejs22.x'
 
 const { BRASLAB_LOGIN, BRASLAB_SENHA } = process.env
 const ADM_URL = 'https://xxmrdadnchxdsfinvzsp.supabase.co'
@@ -278,7 +280,7 @@ export default async function handler(req, res) {
     res.status(r.status).json(r.corpo)
   } catch (e) {
     console.error('Falha geral:', e.message)
-    res.status(500).json({ erro: 'falha geral', detalhe: String(e.message || e).replace(/\s+/g, ' ').slice(0, 400) })
+    res.status(500).json({ erro: 'falha geral', detalhe: String(e.message || e).replace(/\s+/g, ' ').slice(-900) })
   } finally {
     await navegador?.close().catch(() => {}); navegador = null
   }
