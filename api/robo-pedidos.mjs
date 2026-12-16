@@ -78,7 +78,7 @@ async function entrar() {
   await page.goto(`${BRASLAB}/auth/login?acesso=braslab-prod&sistema=otica`, { waitUntil: 'domcontentloaded' })
   if (!new URL(page.url()).pathname.startsWith('/auth')) return
   await page.waitForTimeout(3000)
-  const u = page.getByPlaceholder('Informe seu login')
+  const u = page.locator('#usuario, input[name=usuario]').first()
   const achou = await u.waitFor({ timeout: 20000 }).then(() => true).catch(() => false)
   if (!achou) {
     // diagnóstico do login (sem dados de cliente): caminho, título, campos e começo do texto
@@ -90,8 +90,8 @@ async function entrar() {
     throw new Error('Tela de login da Braslab diferente do esperado: ' + JSON.stringify(d).slice(0, 600))
   }
   await u.fill(BRASLAB_LOGIN)
-  await page.getByPlaceholder('Informe sua senha').fill(BRASLAB_SENHA)
-  await page.getByRole('button', { name: 'ENTRAR' }).click()
+  await page.locator('#senha, input[name=senha]').first().fill(BRASLAB_SENHA)
+  await page.locator('form button[type=submit], form button:has-text("ENTRAR"), form input[type=submit]').first().click()
   const ok = await page.waitForURL((x) => !x.pathname.startsWith('/auth'), { timeout: TEMPO }).then(() => true).catch(() => false)
   if (!ok) throw new Error('A Braslab recusou o login do robô.')
 }
