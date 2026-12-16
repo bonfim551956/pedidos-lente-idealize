@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pedidos de lente — Óticas Idealize</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:#F5F5F5;color:#1A1A1A;line-height:1.5;font-size:14px}
+h1,h2,h3{line-height:1.2;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+input,select,textarea{text-transform:uppercase}
+.hide{display:none!important}
+header{background:#0F0F0F;color:#FAFAFA;padding:12px 24px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+header .marca{font-weight:700;font-size:16px;letter-spacing:.02em}
+header .sub{font-size:12px;color:#D1D5DB}
+nav.abas{display:flex;gap:4px}
+nav.abas button{background:transparent;border:0;color:#D1D5DB;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:600;min-height:40px}
+nav.abas button[aria-current=true]{background:#1F2937;color:#FAFAFA}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #D1D5DB;background:#FAFAFA;font-weight:600;cursor:pointer}
+.btn:hover{background:#F3F4F6}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.pri{background:#0E7490;border-color:#0E7490;color:#FAFAFA}
+.btn.pri:hover{background:#155E75}
+.btn.ok{background:#047857;border-color:#047857;color:#FAFAFA}
+.btn.perigo{color:#B91C1C;border-color:#FCA5A5}
+.btn.min{min-height:36px;padding:0 12px;font-size:12px}
+.wrap{max-width:1440px;margin:0 auto;padding:24px;display:flex;flex-wrap:wrap;gap:24px}
+aside.fila{flex:1 1 280px;max-width:360px;display:flex;flex-direction:column;gap:12px}
+main.det{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid #D1D5DB;background:#FAFAFA;border-radius:999px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;min-height:32px}
+.chip[aria-pressed=true]{background:#0E7490;border-color:#0E7490;color:#FAFAFA}
+.card{background:#FFFFFE;border:1px solid #E5E7EB;border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:12px}
+.item{text-align:left;background:#FFFFFE;border:1px solid #E5E7EB;border-radius:8px;padding:12px 16px;cursor:pointer;display:flex;flex-direction:column;gap:2px;width:100%}
+.item[aria-current=true]{border:2px solid #0E7490;padding:11px 15px}
+.item .l1{display:flex;justify-content:space-between;gap:8px}
+.muted{color:#4B5563;font-size:12px}
+.st{font-size:12px;font-weight:700;letter-spacing:.02em}
+.st-A_CONFERIR{color:#B45309}.st-AGUARDANDO_APROVACAO{color:#1D4ED8}.st-APROVADO{color:#047857}.st-ENVIADO{color:#047857}.st-DEVOLVIDO{color:#B91C1C}.st-CANCELADO{color:#6B7280}
+.etapas{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.etapas li{padding:8px 12px;border-radius:8px;background:#F3F4F6;color:#374151;font-size:12px;font-weight:600}
+.etapas li.feito{background:#ECFDF5;color:#065F46}
+.etapas li.agora{background:#0E7490;color:#FAFAFA}
+table.rx{width:100%;border-collapse:collapse;text-align:center}
+table.rx th{font-size:12px;color:#4B5563;padding:6px;font-weight:600}
+table.rx td{padding:4px;border-top:1px solid #E5E7EB}
+table.rx input{width:100%;min-width:56px;height:40px;border:1px solid #D1D5DB;border-radius:6px;text-align:center;background:#FAFAFA}
+table.rx input.dif{border-color:#D97706;background:#FFFBEB}
+.fld{display:flex;flex-direction:column;gap:4px}
+.fld label{font-size:12px;font-weight:600;color:#4B5563}
+.fld input,.fld select,.fld textarea{min-height:44px;border:1px solid #D1D5DB;border-radius:8px;padding:8px 12px;background:#FAFAFA}
+.grid3{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.modelos{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.modelo{border:1px solid #E5E7EB;background:#FAFAFA;border-radius:8px;padding:8px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;font-weight:700}
+.modelo[aria-pressed=true]{border:2px solid #0E7490;background:#ECFEFF;padding:7px}
+.tipos{display:flex;flex-wrap:wrap;gap:8px}
+.tipos .chip{min-height:40px;font-size:13px}
+.aviso{border-radius:8px;padding:12px;font-size:13px}
+.aviso.am{background:#FFFBEB;border:1px solid #FCD34D;color:#78350F}
+.aviso.vm{background:#FEF2F2;border:1px solid #FCA5A5;color:#7F1D1D}
+.aviso.az{background:#EFF6FF;border:1px solid #BFDBFE;color:#1E3A8A}
+.chk{display:flex;align-items:center;gap:12px;min-height:44px;font-weight:600;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:#0E7490}
+.rodape{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center}
+.acoes{display:flex;flex-wrap:wrap;gap:8px}
+.login{max-width:380px;margin:12vh auto;background:#FFFFFE;border:1px solid #E5E7EB;border-radius:12px;padding:32px;display:flex;flex-direction:column;gap:16px}
+.erro{color:#B91C1C;font-size:13px;min-height:20px}
+.vazio{padding:32px;text-align:center;color:#4B5563}
+table.eq{width:100%;border-collapse:collapse}
+table.eq th{text-align:left;font-size:12px;color:#4B5563;padding:8px;border-bottom:1px solid #E5E7EB}
+table.eq td{padding:8px;border-bottom:1px solid #F3F4F6;vertical-align:middle}
+table.eq input,table.eq select{width:100%;min-height:40px;border:1px solid #D1D5DB;border-radius:6px;padding:4px 8px;background:#FAFAFA}
+.hist{font-size:12px;color:#4B5563;display:flex;flex-direction:column;gap:2px;max-height:160px;overflow:auto}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#1A1A1A;color:#FAFAFA;padding:12px 20px;border-radius:8px;font-weight:600;z-index:9}
+dialog{border:0;border-radius:12px;padding:24px;max-width:440px;width:92vw}
+dialog::backdrop{background:rgba(15,15,15,.5)}
+.ovf{overflow-x:auto}
+</style>
+</head>
+<body>
+
+<section id="telaLogin" class="login" aria-labelledby="tl">
+  <h1 id="tl" style="font-size:20px">Pedidos de lente</h1>
+  <p class="muted" style="margin:0">ÓTICAS IDEALIZE · SÃO VICENTE · MESMO USUÁRIO E SENHA DO SISTEMA ADM</p>
+  <div class="fld"><label for="lu">USUÁRIO</label><input id="lu" autocomplete="username" style="text-transform:none"></div>
+  <div class="fld"><label for="lp">SENHA</label><input id="lp" type="password" autocomplete="current-password" style="text-transform:none"></div>
+  <div class="erro" id="le" role="alert"></div>
+  <button class="btn pri" id="lb" type="button">ENTRAR</button>
+</section>
+
+<div id="app" class="hide">
+<header>
+  <div><div class="marca">SISTEMA ADM · PEDIDOS DE LENTE</div><div class="sub" id="quem"></div></div>
+  <nav class="abas" aria-label="Seções">
+    <button type="button" data-aba="pedidos" aria-current="true">PEDIDOS</button>
+    <button type="button" data-aba="equiv" aria-current="false">EQUIVALÊNCIA DE LENTES</button>
+  </nav>
+  <button class="btn min" type="button" id="sair" style="background:transparent;color:#FAFAFA;border-color:#4B5563">SAIR</button>
+</header>
+
+<div id="abaPedidos" class="wrap">
+  <aside class="fila" aria-label="Fila de pedidos">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <h2 style="font-size:16px">FILA</h2>
+      <button class="btn min" type="button" id="recarregar">ATUALIZAR</button>
+    </div>
+    <div class="chips" id="filtros"></div>
+    <input id="busca" placeholder="BUSCAR OS OU CLIENTE" aria-label="Buscar OS ou cliente" style="min-height:44px;border:1px solid #D1D5DB;border-radius:8px;padding:0 12px;background:#FAFAFA">
+    <div id="lista" style="display:flex;flex-direction:column;gap:8px"></div>
+  </aside>
+  <main class="det" id="detalhe"><div class="card vazio">SELECIONE UM PEDIDO NA FILA.</div></main>
+</div>
+
+<div id="abaEquiv" class="wrap hide">
+  <main class="det">
+    <section class="card">
+      <h2 style="font-size:20px">EQUIVALÊNCIA DE LENTES · PDV → BRASLAB</h2>
+      <p class="muted" style="margin:0">CADA LENTE VENDIDA NO PDV APONTA PARA O PRODUTO QUE SERÁ PEDIDO NA BRASLAB. O PEDIDO NOVO JÁ CHEGA PREENCHIDO COM ISSO.</p>
+      <div id="eqPendentes"></div>
+      <div class="ovf"><table class="eq"><thead><tr><th>LENTE NO PDV</th><th>TIPO BRASLAB</th><th>PRODUTO BRASLAB</th><th style="width:120px">VALOR (R$)</th><th style="width:90px">ATIVA</th><th style="width:110px"></th></tr></thead><tbody id="eqLinhas"></tbody></table></div>
+      <div><button class="btn" type="button" id="eqNova">+ NOVA EQUIVALÊNCIA</button></div>
+    </section>
+  </main>
+</div>
+</div>
+
+<datalist id="dlBraslab"></datalist>
+<dialog id="dlg"><form method="dialog" style="display:flex;flex-direction:column;gap:12px">
+  <h2 id="dlgT" style="font-size:16px"></h2>
+  <div class="fld"><label for="dlgM">MOTIVO</label><textarea id="dlgM" rows="3" required></textarea></div>
+  <div class="acoes" style="justify-content:flex-end"><button class="btn" value="cancel" type="submit">CANCELAR</button><button class="btn pri" value="ok" type="submit" id="dlgOk">CONFIRMAR</button></div>
+</form></dialog>
+
+<script>
+const SB_URL='https://xxmrdadnchxdsfinvzsp.supabase.co';
+const SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh4bXJkYWRuY2h4ZHNmaW52enNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM0MzI2NDgsImV4cCI6MjA5OTAwODY0OH0.vq3SGXJjmqJ68rcl-nplayx4L_xhy7VMtOAkbvlsep8';
+const UNIDADE='saovicente';
+const H={'Content-Type':'application/json',apikey:SB_KEY,Authorization:'Bearer '+SB_KEY};
+const PERFIS_OK=['adm','supervisor','diretor'];
+const APROVA=['supervisor','diretor'];
+const BRASLAB_VS=["AIRWEAR CRIZAL EASY PRO BLUE UV", "AIRWEAR CRIZAL NATURAL LOOK BLUE UV", "AIRWEAR CRIZAL ROCK BLUE UV", "AIRWEAR CRIZAL SAPPHIRE HR BLUE UV", "AIRWEAR TRANS GENS CINZA", "AIRWEAR TRANS GENS CINZA CRIZAL NATURAL LOOK BLUE UV", "AIRWEAR TRANS GENS CINZA CRIZAL SAPPHIRE HR", "C.O. 1.50 INC", "C.O. 1.50 INC ACIMA DE 200", "C.O. 1.59 POLI INC", "C.O. 1.59 POLI INC CIL ACIMA 2.00", "C.O. A.R 1.67 BLUE UV AR AZUL", "C.O. A.R. 1.50 TRANSITIONS GENS", "C.O. A.R. 1.56", "C.O. A.R. 1.56 BLUE UV", "C.O. A.R. 1.56 BLUE UV AR AZUL", "C.O. A.R. 1.56 BLUE UV AR AZUL CIL. ACIMA 2.00", "C.O. A.R. 1.56 BLUE UV CIL. ACIMA 2.00", "C.O. A.R. 1.56 CIL. ACIMA 2.00", "C.O. A.R. 1.56 FOTO", "C.O. A.R. 1.56 FOTO CIL ACIMA 2.00", "C.O. A.R. 1.56 PHOTOGUARD GREY", "C.O. A.R. 1.56 PHOTOGUARD GREY CIL ACIMA 2.00", "C.O. A.R. 1.59 POLI", "C.O. A.R. 1.59 POLI BLUE UV", "C.O. A.R. 1.59 POLI BLUE UV AR AZUL", "C.O. A.R. 1.59 POLI BLUE UV AR AZUL CIL. ACIMA 2.00", "C.O. A.R. 1.59 POLI BLUE UV CIL. ACIMA 2.00", "C.O. A.R. 1.59 POLI BLUE UV CIL. ACIMA 4.00", "C.O. A.R. 1.59 POLI CIL. ACIMA 2.00", "C.O. A.R. 1.59 POLI CIL. ACIMA 4.00", "C.O. A.R. 1.59 POLI FOTO", "C.O. A.R. 1.59 POLI PHOTOGUARD GREY", "C.O. A.R. 1.61", "C.O. A.R. 1.61 BLUE UV", "C.O. A.R. 1.61 CIL. ACIMA 2.00", "C.O. A.R. 1.67", "C.O. A.R. 1.67 CIL. ACIMA 2.00", "C.O. A.R. 1.67 BLUE UV", "C.O. A.R. 1.74", "EYEZEN START STOCK 1.60 CRIZAL SAPPHIRE HR BLUE UV", "HB VISION 1.50 CR TRANSITIONS GENS CINZA", "HB VISION 1.56 BLUE LIGHT UV", "HB VISION 1.56 BLUE LIGHT UV EXT", "HB VISION 1.56 FOTO CINZA", "HB VISION 1.56 PHOTOGUARD GREY", "HB VISION 1.56 PHOTOGUARD GREY EXT", "HB VISION 1.56 UV 400", "HB VISION 1.56 UV 400 EXT", "HB VISION 1.59 POLI", "HB VISION 1.59 POLI BLUE LIGHT UV", "HB VISION 1.59 POLI BLUE LIGHT UV EXT", "HB VISION 1.59 POLI EXT", "HB VISION 1.59 POLI PHOTOGUARD GREY", "HB VISION 1.61", "HB VISION 1.61 BLUE LIGHT UV", "HB VISION 1.61 EXT", "HB VISION 1.67", "HB VISION 1.67 BLUE LIGHT UV", "HB VISION 1.67 EXT", "HB VISION 1.74", "KODAK 1.50 TRANS GENS CINZA NO REFLEX", "KODAK 1.56 BLUE UV", "KODAK 1.67 BLUE UV", "KODAK CITY 1.56", "KODAK CITY 1.67", "KODAK CITY POLY", "KODAK INTRO 1.56", "KODAK INTRO 1.56 PHOTO CINZA", "KODAK INTRO POLY", "KODAK POLY BLUE UV", "ORMA CRIZAL EASY PRO BLUE UV", "ORMA CRIZAL NATURAL LOOK BLUE UV", "ORMA CRIZAL PREVENCIA BLUE UV", "ORMA CRIZAL ROCK BLUE UV", "ORMA CRIZAL SAPPHIRE HR BLUE UV", "ORMA TRANS GENS CINZA", "ORMA TRANS GENS CINZA CRIZAL EASY", "POLARIZADA CINZA 2.2", "STYLIS 1.67 CRIZAL NATURAL LOOK BLUE UV", "STYLIS 1.67 CRIZAL SAPPHIRE HR BLUE UV", "STYLIS 1.74 CRIZAL SAPPHIRE HR", "SWISS ASF 1.56 BLUE UV", "SWISS ASF 1.61 BLUE UV", "SWISS ASF 1.67 BLUE UV", "SWISS UV 1.50 CR TRANS GENS CINZA", "SWISS UV 1.56", "SWISS UV 1.56 EXT", "SWISS UV 1.56 FOTO CINZA", "SWISS UV 1.56 PHOTOGUARD GREY", "SWISS UV 1.56 PHOTOGUARD GREY EXT", "SWISS UV 1.59 POLI", "SWISS UV 1.59 POLI EXT", "SWISS UV 1.59 POLI PHOTOGUARD GREY", "SWISS UV 1.61", "SWISS UV 1.61 EXT", "SWISS UV 1.67", "SWISS UV 1.67 EXT", "SWISS UV 1.74", "VDT LENS 1.56 BLUE LIGHT UV ASF", "VDT LENS 1.56 PHOTOGUARD GREY", "VDT LENS 1.56 PHOTOGUARD GREY EXT", "VDT LENS 1.56 UV400", "VDT LENS 1.56 UV400 EXT", "VDT LENS 1.59 POLI", "VDT LENS 1.59 POLI BLUE LIGHT UV", "VDT LENS 1.59 POLI BLUE LIGHT UV EXT", "VDT LENS 1.59 POLI EXT", "VDT LENS 1.59 POLI PHOTOGUARD GREY", "VDT LENS 1.61", "VDT LENS 1.61 BLUE LIGHT UV ASF", "VDT LENS 1.61 EXT", "VDT LENS 1.67", "VDT LENS 1.67 BLUE LIGHT UV ASF", "VDT LENS 1.67 EXT"];
+const TIPOS_PRODUTO=['VISÃO SIMPLES','VISÃO SIMPLES SURFAÇADO','MULTIFOCAL','MULTIFOCAL ACABADO','BIFOCAL','VISÃO INTERMEDIÁRIA'];
+// Tipos de armação exatamente como a Braslab lista (código = valor no portal)
+const TIPOS_ARM=[['NENHUM','0'],['ZILO','1'],['METAL','2'],['FIO DE NYLON','3'],['FIO DE AÇO','4'],['BALGRIFF','5'],['SEGURANÇA','6'],['PINO DUP./TAMBOR','8'],['OPTYL','10'],['SEGURANÇA OPTYL','11'],['SEGURANÇA ZILO','12']];
+// Desenho simplificado de cada modelo da Braslab (13 a 21): uma lente; a outra é espelhada
+const MOD={13:'M8 12 Q8 8 12 8 H50 Q54 8 54 12 V30 Q54 40 44 40 H18 Q8 40 8 30 Z',14:'M6 10 Q30 4 54 12 Q53 34 40 40 H18 Q8 38 6 10 Z',15:'M8 10 H54 Q55 30 40 40 Q20 44 10 30 Q6 20 8 10 Z',16:'M14 24 A17 17 0 1 0 48 24 A17 17 0 1 0 14 24 Z',17:'M6 14 Q30 6 55 12 Q51 32 34 35 H20 Q8 32 6 14 Z',18:'M8 6 H54 V38 Q54 43 49 43 H13 Q8 43 8 38 Z',19:'M10 12 Q30 5 52 12 Q55 30 40 40 Q24 44 14 36 Q6 26 10 12 Z',20:'M8 9 H54 Q54 32 42 40 H20 Q8 32 8 9 Z',21:'M8 12 Q8 7 14 7 H48 Q54 7 54 13 V28 Q54 40 42 40 H20 Q8 40 8 28 Z'};
+const ROT={A_CONFERIR:'A CONFERIR',AGUARDANDO_APROVACAO:'AGUARDANDO APROVAÇÃO',APROVADO:'APROVADO · AGUARDANDO ROBÔ',ENVIADO:'ENVIADO À BRASLAB',DEVOLVIDO:'DEVOLVIDO À LOJA',CANCELADO:'CANCELADO'};
+
+let U=null, PED=[], SEL=null, FILTRO='A_CONFERIR', EQ=[], RASC=null;
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const up=v=>v==null?null:String(v).trim().toUpperCase()||null;
+const num=v=>{if(v==null||String(v).trim()==='')return null;const n=Number(String(v).replace(',','.'));return isFinite(n)?n:null;};
+const fmt=v=>v==null||v===''?'':(typeof v==='number'?v.toFixed(2).replace('.',','):v);
+const sinal=v=>v==null?'':(v>0?'+':'')+Number(v).toFixed(2).replace('.',',');
+function toast(t){const d=document.createElement('div');d.className='toast';d.setAttribute('role','status');d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),2800);}
+
+async function api(path,opt={}){
+  const r=await fetch(SB_URL+'/rest/v1/'+path,{...opt,headers:{...H,...(opt.headers||{})}});
+  if(!r.ok)throw new Error((await r.text())||r.status);
+  const t=await r.text();return t?JSON.parse(t):null;
+}
+
+// ── LOGIN (mesma tabela e mesma senha do Sistema ADM) ─────────────────────
+const hex=b=>Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('');
+const deHex=s=>{const a=new Uint8Array(s.length/2);for(let i=0;i<a.length;i++)a[i]=parseInt(s.substr(i*2,2),16);return a;};
+async function hashSenha(senha,sal){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(senha),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:deHex(sal),iterations:150000,hash:'SHA-256'},k,256));}
+async function buscarUsuario(u){
+  const l=await api('usuarios?usuario=eq.'+encodeURIComponent(u));
+  return (l||[]).find(x=>x.unidade===UNIDADE)||(l||[]).find(x=>x.global&&['supervisor','diretor'].includes(x.perfil));
+}
+async function entrar(){
+  const u=$('#lu').value.trim().toLowerCase(),p=$('#lp').value;$('#le').textContent='';
+  if(!u||!p){$('#le').textContent='PREENCHA USUÁRIO E SENHA.';return;}
+  $('#lb').disabled=true;
+  try{
+    const reg=await buscarUsuario(u);
+    if(!reg||!reg.ativo||!(await hashSenha(p,reg.salt)===reg.senha_hash)){$('#le').textContent='USUÁRIO OU SENHA INCORRETOS.';return;}
+    if(!PERFIS_OK.includes(reg.perfil)){$('#le').textContent='SEU PERFIL NÃO TEM ACESSO AOS PEDIDOS DE LENTE.';return;}
+    U={u:reg.usuario,n:reg.nome,r:reg.perfil,tk:reg.senha_hash};
+    localStorage.setItem('pl_sessao',JSON.stringify(U));iniciar();
+  }catch(e){$('#le').textContent='NÃO FOI POSSÍVEL ENTRAR AGORA. TENTE DE NOVO.';}
+  finally{$('#lb').disabled=false;}
+}
+async function retomar(){
+  try{const s=JSON.parse(localStorage.getItem('pl_sessao')||'null');if(!s)return;
+    const reg=await buscarUsuario(s.u);
+    if(reg&&reg.ativo&&reg.senha_hash===s.tk&&PERFIS_OK.includes(reg.perfil)){U={u:reg.usuario,n:reg.nome,r:reg.perfil,tk:reg.senha_hash};iniciar();}
+    else localStorage.removeItem('pl_sessao');
+  }catch(e){}
+}
+$('#lb').onclick=entrar;$('#lp').addEventListener('keydown',e=>{if(e.key==='Enter')entrar();});
+$('#sair').onclick=()=>{localStorage.removeItem('pl_sessao');location.reload();};
+
+function iniciar(){
+  $('#telaLogin').classList.add('hide');$('#app').classList.remove('hide');
+  $('#quem').textContent=(U.n||U.u).toUpperCase()+' · '+U.r.toUpperCase()+' · SÃO VICENTE';
+  $('#dlBraslab').innerHTML=BRASLAB_VS.map(n=>`<option value="${esc(n)}">`).join('');
+  document.querySelectorAll('nav.abas button').forEach(b=>b.onclick=()=>abrirAba(b.dataset.aba));
+  $('#recarregar').onclick=()=>carregar(true);$('#busca').oninput=desenharLista;
+  carregar();setInterval(()=>{if(!RASC)carregar();},60000);
+}
+function abrirAba(a){
+  document.querySelectorAll('nav.abas button').forEach(b=>b.setAttribute('aria-current',String(b.dataset.aba===a)));
+  $('#abaPedidos').classList.toggle('hide',a!=='pedidos');$('#abaEquiv').classList.toggle('hide',a!=='equiv');
+  if(a==='equiv')carregarEq();
+}
+
+// ── FILA ──────────────────────────────────────────────────────────────────
+async function carregar(avisar){
+  try{
+    PED=await api('pedidos_lente?unidade=eq.'+UNIDADE+'&order=dt_venda.desc,os.desc,oculos.asc&limit=500');
+    desenharFiltros();desenharLista();
+    if(SEL&&!RASC){const p=PED.find(x=>x.id===SEL);if(p)abrir(p.id,true);}
+    if(avisar)toast('FILA ATUALIZADA');
+  }catch(e){$('#lista').innerHTML='<div class="aviso vm">NÃO FOI POSSÍVEL CARREGAR OS PEDIDOS.</div>';}
+}
+function desenharFiltros(){
+  const ordem=['A_CONFERIR','AGUARDANDO_APROVACAO','APROVADO','ENVIADO','DEVOLVIDO','CANCELADO'];
+  const c={};PED.forEach(p=>c[p.status]=(c[p.status]||0)+1);
+  $('#filtros').innerHTML=ordem.map(s=>`<button type="button" class="chip" data-s="${s}" aria-pressed="${FILTRO===s}">${ROT[s].split(' ·')[0]} · ${c[s]||0}</button>`).join('');
+  $('#filtros').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{FILTRO=b.dataset.s;desenharFiltros();desenharLista();});
+}
+function desenharLista(){
+  const q=($('#busca').value||'').trim().toUpperCase();
+  const l=PED.filter(p=>p.status===FILTRO&&(!q||String(p.os).includes(q)||String(p.cliente||'').toUpperCase().includes(q)));
+  $('#lista').innerHTML=l.length?l.map(p=>`<button type="button" class="item" data-id="${esc(p.id)}" aria-current="${p.id===SEL}">
+    <span class="l1"><strong>OS ${esc(p.os)}${p.letra&&p.letra!=='A'?' '+esc(p.letra):''} · ÓCULOS ${p.oculos}</strong><span class="muted">${p.dt_venda?p.dt_venda.split('-').reverse().join('/'):''}</span></span>
+    <span>${esc(p.cliente||'')}</span><span class="muted">${esc(p.lente_pdv||'')}</span>
+    <span class="st st-${p.status}">${ROT[p.status]}${alterado(p)?' · VENDA ALTERADA':''}</span></button>`).join('')
+    :'<div class="vazio">NADA NESTA ETAPA.</div>';
+  $('#lista').querySelectorAll('.item').forEach(b=>b.onclick=()=>{if(RASC&&RASC.id!==b.dataset.id&&RASC._sujo&&!confirm('Há alterações não salvas neste pedido. Sair mesmo assim?'))return;abrir(b.dataset.id);});
+}
+const alterado=p=>p.grau_conferido_em&&p.pdv_atualizado_em&&new Date(p.pdv_atualizado_em)>new Date(p.grau_conferido_em);
+
+// ── DETALHE ───────────────────────────────────────────────────────────────
+function abrir(id,manter){
+  SEL=id;const p=PED.find(x=>x.id===id);if(!p)return;
+  if(!(manter&&RASC&&RASC.id===id))RASC=JSON.parse(JSON.stringify(p));
+  desenharLista();desenharDetalhe();
+}
+function editavel(){return RASC&&['A_CONFERIR','DEVOLVIDO'].includes(RASC.status);}
+function rxPdv(o){return ((RASC.pdv||{}).receita||[]).find(x=>x.olho===o)||{};}
+function rx(o){RASC.receita=RASC.receita||[{olho:'OD'},{olho:'OE'}];let r=RASC.receita.find(x=>x.olho===o);if(!r){r={olho:o};RASC.receita.push(r);}return r;}
+
+function desenharDetalhe(){
+  const p=RASC,ed=editavel(),des=ed?'':'disabled';
+  const st=p.status;
+  const et=[['VENDA NO PDV',1],['CONFERÊNCIA ADM',st==='A_CONFERIR'||st==='DEVOLVIDO'?0:1],['APROVAÇÃO',st==='AGUARDANDO_APROVACAO'?0:(['APROVADO','ENVIADO'].includes(st)?1:-1)],['ROBÔ ENVIA À BRASLAB',st==='ENVIADO'?1:(st==='APROVADO'?0:-1)]];
+  const campos=['esf','cil','eixo','ad','dnp','alt'],rot={esf:'ESF.',cil:'CIL.',eixo:'EIXO',ad:'ADIÇÃO',dnp:'DNP',alt:'ALTURA'};
+  const fmtC=(k,v)=>v==null||v===''?'':(['esf','cil','ad'].includes(k)?sinal(v):String(v).replace('.',','));
+  const linhaRx=o=>`<tr><td style="font-weight:700;text-align:left;padding-left:8px">${o}</td>${campos.map(k=>{const v=rx(o)[k],pv=rxPdv(o)[k];const dif=(v??null)!==(pv??null);
+    return `<td><input ${des} aria-label="${o} ${rot[k]}" data-o="${o}" data-k="${k}" value="${esc(fmtC(k,v))}" class="${dif?'dif':''}" title="${dif?'NO PDV: '+esc(fmtC(k,pv)||'VAZIO'):''}"></td>`;}).join('')}</tr>`;
+  const pa=(p.pdv||{}).armacao||{};
+  $('#detalhe').innerHTML=`
+  <section class="card">
+    <div class="rodape" style="align-items:flex-start">
+      <div><div class="muted">VENDA DO PDV · ORDEM DE COMPRA NA BRASLAB: OS ${esc(p.os)}</div>
+      <h1 style="font-size:24px">OS ${esc(p.os)}${p.letra&&p.letra!=='A'?' '+esc(p.letra):''} · ÓCULOS ${p.oculos} · ${esc(p.cliente||'')}</h1>
+      <div class="muted">CONSULTOR ${esc(p.vendedor||'—')} · VENDA EM ${p.dt_venda?p.dt_venda.split('-').reverse().join('/'):'—'}</div></div>
+      <span class="st st-${st}" style="font-size:14px">${ROT[st]}</span>
+    </div>
+    <ol class="etapas">${et.map(([n,s])=>`<li class="${s===1?'feito':s===0?'agora':''}">${n}${s===1?' ✓':''}</li>`).join('')}</ol>
+    ${st==='DEVOLVIDO'?`<div class="aviso vm"><strong>DEVOLVIDO:</strong> ${esc(p.devolvido_motivo||'')} — ${esc(p.devolvido_por||'')}</div>`:''}
+    ${alterado(p)?`<div class="aviso am"><strong>A VENDA MUDOU NO PDV DEPOIS DA CONFERÊNCIA.</strong> CONFIRA SE A RECEITA E A LENTE AINDA BATEM.${ed?' <button type="button" class="btn min" id="usarPdv">USAR DADOS DO PDV</button>':''}</div>`:''}
+  </section>
+
+  <section class="card">
+    <div class="rodape"><h2 style="font-size:18px">1. CONFERIR O GRAU</h2><span class="muted">VEIO DO PDV · CAMPO EM AMARELO = DIFERENTE DO PDV</span></div>
+    <div class="ovf"><table class="rx"><thead><tr><th style="text-align:left">OLHO</th>${campos.map(k=>`<th>${rot[k]}</th>`).join('')}</tr></thead><tbody>${linhaRx('OD')}${linhaRx('OE')}</tbody></table></div>
+    ${(p.pdv||{}).observacoes?`<div class="aviso az"><strong>OBSERVAÇÃO DA OS:</strong> ${esc(p.pdv.observacoes)}</div>`:''}
+    <label class="chk"><input type="checkbox" id="grauOk" ${p.grau_conferido?'checked':''} ${des}> GRAU, DNP E ALTURA CONFERIDOS COM A RECEITA</label>
+    ${p.grau_conferido&&p.grau_conferido_por?`<div class="muted">CONFERIDO POR ${esc(p.grau_conferido_por)}${p.grau_conferido_em?' EM '+new Date(p.grau_conferido_em).toLocaleString('pt-BR'):''}</div>`:''}
+  </section>
+
+  <section class="card">
+    <h2 style="font-size:18px">2. LENTE</h2>
+    <div class="grid3" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
+      <div style="padding:12px;border-radius:8px;background:#F5F5F5"><div class="muted">ESCOLHIDA NA VENDA (PDV)</div><strong>${esc(p.lente_pdv||'—')}</strong></div>
+      <div class="fld"><label for="bTipo">TIPO NA BRASLAB</label><select id="bTipo" ${des}><option value="">SELECIONE</option>${TIPOS_PRODUTO.map(t=>`<option ${p.braslab_tipo===t?'selected':''}>${t}</option>`).join('')}</select></div>
+      <div class="fld"><label for="bProd">PRODUTO NA BRASLAB</label><input id="bProd" list="dlBraslab" value="${esc(p.braslab_produto||'')}" ${des}></div>
+      <div class="fld"><label for="bValor">VALOR NA BRASLAB (R$)</label><input id="bValor" inputmode="decimal" value="${esc(fmt(p.braslab_valor))}" ${des}></div>
+    </div>
+    ${ed?`<div><button type="button" class="btn min" id="salvarEq">SALVAR COMO EQUIVALÊNCIA DESTA LENTE</button> <span class="muted">PRÓXIMOS PEDIDOS COM ESTA LENTE JÁ CHEGAM PREENCHIDOS.</span></div>`:''}
+  </section>
+
+  <section class="card">
+    <h2 style="font-size:18px">3. ARMAÇÃO</h2>
+    ${pa.produto||pa.modelo?`<div class="muted">NO PDV: ${esc([pa.produto,pa.modelo,pa.tipo&&pa.tipo!=='nenhum'?pa.tipo:null].filter(Boolean).join(' · '))}</div>`:''}
+    <div class="fld"><label>MODELO DA ARMAÇÃO</label></div>
+    <div class="modelos">${Object.keys(MOD).map(n=>`<button type="button" class="modelo" data-m="${n}" aria-pressed="${p.arm_modelo==n}" aria-label="MODELO ${n}" ${des}>
+      <svg viewBox="0 0 120 48" width="100" height="40" aria-hidden="true"><path d="${MOD[n]}" fill="none" stroke="#1A1A1A" stroke-width="3.5" stroke-linejoin="round"/><g transform="translate(120,0) scale(-1,1)"><path d="${MOD[n]}" fill="none" stroke="#1A1A1A" stroke-width="3.5" stroke-linejoin="round"/></g><path d="M52 16 Q60 11 68 16" fill="none" stroke="#1A1A1A" stroke-width="3"/></svg>${n}</button>`).join('')}</div>
+    <div class="fld"><label>TIPO DE ARMAÇÃO (LISTA DA BRASLAB)</label></div>
+    <div class="tipos">${TIPOS_ARM.map(([n,c])=>`<button type="button" class="chip" data-t="${n}" data-c="${c}" aria-pressed="${p.arm_tipo===n}" ${des}>${n}</button>`).join('')}</div>
+    <div class="grid3">
+      ${[['arm_mha','ARO (MHA)'],['arm_mva','ALTURA DO ARO (MVA)'],['arm_ponte','PONTE'],['arm_dma','DIAGONAL MAIOR (DMA)'],['arm_diametro','DIÂMETRO']].map(([k,l])=>`<div class="fld"><label for="${k}">${l}</label><input id="${k}" inputmode="decimal" placeholder="MM" value="${esc(fmt(p[k])).replace(',00','')}" ${des}></div>`).join('')}
+      <div class="fld"><label for="arm_situacao">SITUAÇÃO DO ARO</label><select id="arm_situacao" ${des}><option value="">SELECIONE</option><option ${p.arm_situacao==='NOVO'?'selected':''}>NOVO</option><option ${p.arm_situacao==='USADO'?'selected':''}>USADO</option></select></div>
+    </div>
+    <div class="fld"><label for="obs">OBSERVAÇÃO PARA O LABORATÓRIO</label><textarea id="obs" rows="2" ${des}>${esc(p.observacao||'')}</textarea></div>
+  </section>
+
+  <section class="card">
+    <div id="falta"></div>
+    ${p.braslab_pedido?`<div class="aviso az">PEDIDO NA BRASLAB: <strong>${esc(p.braslab_pedido)}</strong></div>`:''}
+    <div class="rodape">
+      <div class="muted">${p.aprovado_por?'APROVADO POR '+esc(p.aprovado_por):p.enviado_aprovacao_por?'ENVIADO PARA APROVAÇÃO POR '+esc(p.enviado_aprovacao_por):''}</div>
+      <div class="acoes" id="acoes"></div>
+    </div>
+    <details><summary class="muted" style="cursor:pointer">HISTÓRICO</summary><div class="hist">${(p.historico||[]).slice().reverse().map(h=>`<div>${new Date(h.em).toLocaleString('pt-BR')} · ${esc(h.por)} · ${esc(h.acao)}${h.motivo?' · '+esc(h.motivo):''}</div>`).join('')}</div></details>
+  </section>`;
+  ligarDetalhe();desenharAcoes();
+}
+
+function pendencias(p){
+  const f=[];
+  if(!p.grau_conferido)f.push('CONFERIR O GRAU');
+  if(!p.braslab_tipo)f.push('TIPO NA BRASLAB');
+  if(!p.braslab_produto)f.push('PRODUTO NA BRASLAB');
+  if(!p.arm_modelo)f.push('MODELO DA ARMAÇÃO');
+  if(!p.arm_tipo)f.push('TIPO DE ARMAÇÃO');
+  ['arm_mha','arm_mva','arm_ponte','arm_dma'].forEach((k,i)=>{if(p[k]==null)f.push(['ARO','ALTURA DO ARO','PONTE','DIAGONAL MAIOR'][i]);});
+  if(!p.arm_situacao)f.push('SITUAÇÃO DO ARO');
+  return f;
+}
+
+function ligarDetalhe(){
+  const sujo=()=>{RASC._sujo=true;};
+  document.querySelectorAll('table.rx input').forEach(i=>i.onchange=()=>{const r=rx(i.dataset.o);r[i.dataset.k]=num(i.value);if(RASC.grau_conferido){RASC.grau_conferido=false;}sujo();desenharDetalhe();});
+  const g=$('#grauOk');if(g)g.onchange=()=>{RASC.grau_conferido=g.checked;RASC._grauMudou=true;sujo();desenharAcoes();};
+  [['#bTipo','braslab_tipo',up],['#bProd','braslab_produto',up],['#bValor','braslab_valor',num],['#arm_situacao','arm_situacao',up],['#obs','observacao',up]]
+    .forEach(([s,k,f])=>{const e=$(s);if(e)e.onchange=()=>{RASC[k]=f(e.value);sujo();desenharAcoes();};});
+  ['arm_mha','arm_mva','arm_ponte','arm_dma','arm_diametro'].forEach(k=>{const e=$('#'+k);if(e)e.onchange=()=>{RASC[k]=num(e.value);sujo();desenharAcoes();};});
+  document.querySelectorAll('.modelo').forEach(b=>b.onclick=()=>{RASC.arm_modelo=Number(b.dataset.m);sujo();desenharDetalhe();});
+  document.querySelectorAll('.tipos .chip').forEach(b=>b.onclick=()=>{RASC.arm_tipo=b.dataset.t;RASC.arm_tipo_codigo=b.dataset.c;sujo();desenharDetalhe();});
+  const u=$('#usarPdv');if(u)u.onclick=()=>{RASC.receita=JSON.parse(JSON.stringify((RASC.pdv||{}).receita||[]));RASC.lente_pdv=((RASC.pdv||{}).lentes||[]).map(l=>l.produto).filter(Boolean)[0]||RASC.lente_pdv;RASC.grau_conferido=false;sujo();desenharDetalhe();};
+  const se=$('#salvarEq');if(se)se.onclick=salvarEquivDoPedido;
+}
+
+function desenharAcoes(){
+  const p=RASC,a=[],ed=editavel(),falta=pendencias(p);
+  if(ed){
+    a.push(`<button type="button" class="btn perigo" id="aDevolver">DEVOLVER À LOJA</button>`);
+    a.push(`<button type="button" class="btn" id="aSalvar">SALVAR</button>`);
+    a.push(`<button type="button" class="btn pri" id="aEnviar" ${falta.length?'disabled':''}>ENVIAR PARA APROVAÇÃO</button>`);
+  }
+  if(p.status==='AGUARDANDO_APROVACAO'&&APROVA.includes(U.r)){
+    a.push(`<button type="button" class="btn perigo" id="aVoltar">VOLTAR PARA CONFERÊNCIA</button>`);
+    a.push(`<button type="button" class="btn ok" id="aAprovar">APROVAR PEDIDO</button>`);
+  }
+  if(p.status==='AGUARDANDO_APROVACAO'&&!APROVA.includes(U.r))a.push(`<span class="muted">AGUARDANDO APROVAÇÃO DO DIEGO.</span>`);
+  $('#falta').innerHTML=falta.length&&ed?`<div class="aviso am"><strong>FALTA PARA ENVIAR:</strong> ${falta.join(' · ')}</div>`:'';
+  $('#acoes').innerHTML=a.join('');
+  const on=(id,f)=>{const e=$('#'+id);if(e)e.onclick=f;};
+  on('aSalvar',()=>salvar(null));
+  on('aEnviar',()=>salvar('AGUARDANDO_APROVACAO','ENVIADO PARA APROVAÇÃO'));
+  on('aAprovar',()=>salvar('APROVADO','APROVADO'));
+  on('aDevolver',async()=>{const m=await pedirMotivo('DEVOLVER À LOJA');if(m)salvar('DEVOLVIDO','DEVOLVIDO À LOJA',m);});
+  on('aVoltar',async()=>{const m=await pedirMotivo('VOLTAR PARA CONFERÊNCIA');if(m)salvar('A_CONFERIR','VOLTOU PARA CONFERÊNCIA',m);});
+}
+
+function pedirMotivo(t){
+  return new Promise(res=>{const d=$('#dlg');$('#dlgT').textContent=t;$('#dlgM').value='';d.showModal();
+    d.onclose=()=>res(d.returnValue==='ok'&&up($('#dlgM').value)?up($('#dlgM').value):null);});
+}
+
+async function salvar(novo,acao,motivo){
+  const p=RASC,agora=new Date().toISOString(),quem=(U.n||U.u).toUpperCase();
+  const corpo={receita:p.receita,grau_conferido:!!p.grau_conferido,braslab_tipo:p.braslab_tipo,braslab_produto:p.braslab_produto,braslab_valor:p.braslab_valor,
+    arm_modelo:p.arm_modelo,arm_tipo:p.arm_tipo,arm_tipo_codigo:p.arm_tipo_codigo,arm_mha:p.arm_mha,arm_mva:p.arm_mva,arm_ponte:p.arm_ponte,arm_dma:p.arm_dma,
+    arm_diametro:p.arm_diametro,arm_situacao:p.arm_situacao,observacao:p.observacao,lente_pdv:p.lente_pdv};
+  if(!editavel()){Object.keys(corpo).forEach(k=>delete corpo[k]);}
+  if(editavel()){
+    if(!p.grau_conferido){corpo.grau_conferido_por=null;corpo.grau_conferido_em=null;}
+    else if(p._grauMudou){corpo.grau_conferido_por=quem;corpo.grau_conferido_em=agora;}
+  }
+  const hist=(p.historico||[]).slice();
+  if(novo){
+    if(novo==='AGUARDANDO_APROVACAO'&&pendencias(p).length){toast('COMPLETE OS CAMPOS QUE FALTAM.');return;}
+    corpo.status=novo;hist.push({em:agora,por:quem,acao,motivo:motivo||undefined});
+    if(novo==='AGUARDANDO_APROVACAO'){corpo.enviado_aprovacao_por=quem;corpo.enviado_aprovacao_em=agora;}
+    if(novo==='APROVADO'){corpo.aprovado_por=quem;corpo.aprovado_em=agora;}
+    if(novo==='DEVOLVIDO'){corpo.devolvido_motivo=motivo;corpo.devolvido_por=quem;corpo.devolvido_em=agora;}
+    if(novo==='A_CONFERIR'){corpo.grau_conferido=false;corpo.grau_conferido_por=null;corpo.grau_conferido_em=null;corpo.devolvido_motivo=motivo;corpo.devolvido_por=quem;corpo.devolvido_em=agora;}
+  }else hist.push({em:agora,por:quem,acao:'SALVO'});
+  corpo.historico=hist;
+  try{
+    // só grava se ninguém mexeu neste pedido desde que ele foi aberto
+    const r=await api('pedidos_lente?id=eq.'+encodeURIComponent(p.id)+'&updated_at=eq.'+encodeURIComponent(p.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(corpo)});
+    if(!r||!r.length){toast('ESTE PEDIDO FOI ALTERADO POR OUTRA PESSOA. RECARREGANDO…');RASC=null;await carregar();abrir(p.id);return;}
+    const i=PED.findIndex(x=>x.id===p.id);PED[i]=r[0];RASC=null;
+    if(novo){FILTRO=r[0].status;}
+    desenharFiltros();abrir(p.id);toast(novo?acao:'SALVO');
+  }catch(e){toast('NÃO FOI POSSÍVEL SALVAR. TENTE DE NOVO.');}
+}
+
+async function salvarEquivDoPedido(){
+  const p=RASC;
+  if(!p.lente_pdv||!p.braslab_produto){toast('PREENCHA O PRODUTO NA BRASLAB ANTES.');return;}
+  try{
+    await api('lente_equivalencia?on_conflict=lente_pdv',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},
+      body:JSON.stringify([{lente_pdv:p.lente_pdv,braslab_tipo:p.braslab_tipo,braslab_produto:p.braslab_produto,braslab_valor:p.braslab_valor,ativo:true,atualizado_por:(U.n||U.u).toUpperCase()}])});
+    toast('EQUIVALÊNCIA SALVA');
+  }catch(e){toast('NÃO FOI POSSÍVEL SALVAR A EQUIVALÊNCIA.');}
+}
+
+// ── EQUIVALÊNCIA ──────────────────────────────────────────────────────────
+async function carregarEq(){
+  try{EQ=await api('lente_equivalencia?order=lente_pdv.asc');}catch(e){EQ=[];}
+  const tem=new Set(EQ.map(e=>e.lente_pdv));
+  const sem=[...new Set(PED.map(p=>p.lente_pdv).filter(l=>l&&!tem.has(l)))];
+  $('#eqPendentes').innerHTML=sem.length?`<div class="aviso am"><strong>LENTES DOS PEDIDOS AINDA SEM EQUIVALÊNCIA:</strong> ${sem.map(esc).join(' · ')}</div>`:'';
+  $('#eqLinhas').innerHTML=EQ.map(linhaEq).join('')+(sem.length?sem.map(s=>linhaEq({lente_pdv:s,ativo:true,_novo:true})).join(''):'');
+  ligarEq();
+}
+function linhaEq(e){
+  return `<tr data-id="${e.id||''}">
+    <td><input data-k="lente_pdv" value="${esc(e.lente_pdv||'')}" aria-label="Lente no PDV" ${e.id?'readonly':''}></td>
+    <td><select data-k="braslab_tipo" aria-label="Tipo Braslab"><option value="">—</option>${TIPOS_PRODUTO.map(t=>`<option ${e.braslab_tipo===t?'selected':''}>${t}</option>`).join('')}</select></td>
+    <td><input data-k="braslab_produto" list="dlBraslab" value="${esc(e.braslab_produto||'')}" aria-label="Produto Braslab"></td>
+    <td><input data-k="braslab_valor" inputmode="decimal" value="${esc(fmt(e.braslab_valor))}" aria-label="Valor"></td>
+    <td><input type="checkbox" data-k="ativo" ${e.ativo!==false?'checked':''} aria-label="Ativa" style="width:20px;height:20px;min-height:0;accent-color:#0E7490"></td>
+    <td><button type="button" class="btn min pri" data-salvar>SALVAR</button></td></tr>`;
+}
+function ligarEq(){
+  document.querySelectorAll('#eqLinhas [data-salvar]').forEach(b=>b.onclick=async()=>{
+    const tr=b.closest('tr'),g=k=>tr.querySelector(`[data-k="${k}"]`);
+    const row={lente_pdv:up(g('lente_pdv').value),braslab_tipo:up(g('braslab_tipo').value),braslab_produto:up(g('braslab_produto').value),
+      braslab_valor:num(g('braslab_valor').value),ativo:g('ativo').checked,atualizado_por:(U.n||U.u).toUpperCase()};
+    if(!row.lente_pdv){toast('INFORME A LENTE DO PDV.');return;}
+    try{await api('lente_equivalencia?on_conflict=lente_pdv',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify([row])});toast('EQUIVALÊNCIA SALVA');carregarEq();}
+    catch(e){toast('NÃO FOI POSSÍVEL SALVAR.');}
+  });
+}
+$('#eqNova').onclick=()=>{$('#eqLinhas').insertAdjacentHTML('beforeend',linhaEq({ativo:true}));ligarEq();};
+
+retomar();
+</script>
+</body>
+</html>
