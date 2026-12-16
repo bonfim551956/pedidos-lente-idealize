@@ -172,7 +172,7 @@ async function fazer(p, R) {
   if (await menu.count()) { await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForURL(/laboratorio/, { timeout: TEMPO }).catch(() => {}) }
   else anota('menu Lentes+servicos não encontrado na página inicial')
   await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
-  const pronto = await page.locator('#oc, #longeEsfericoOD, [role=tab]').first().waitFor({ timeout: 30000 }).then(() => true).catch(() => false)
+  const pronto = await page.locator('#oc, #longeEsfericoOD, [role=tab]').first().waitFor({ state: 'attached', timeout: 30000 }).then(() => true).catch(() => false)
   const diag = await page.evaluate(() => ({ caminho: location.pathname, titulo: document.title.slice(0, 60), campos: document.querySelectorAll('input,select').length,
     texto: (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 300) })).catch(() => ({}))
   anota(`tela do pedido ${pronto ? 'carregou' : 'NÃO carregou'}: ${JSON.stringify(diag)}`)
