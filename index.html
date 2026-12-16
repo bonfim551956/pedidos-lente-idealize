@@ -84,6 +84,11 @@ table.eq input,table.eq select{width:100%;min-height:40px;border:1px solid #D1D5
 dialog{border:0;border-radius:12px;padding:24px;max-width:440px;width:92vw}
 dialog::backdrop{background:rgba(15,15,15,.5)}
 .ovf{overflow-x:auto}
+.resumo{width:100%;border-collapse:collapse}
+.resumo td{padding:8px;border-bottom:1px solid #F3F4F6;vertical-align:middle}
+.resumo td.k{color:#4B5563;font-size:12px;font-weight:600;width:200px}
+.resumo td.v{font-weight:600}
+.resumo tr.sec td{background:#F5F5F5;font-size:12px;font-weight:700;color:#0E7490;letter-spacing:.04em}
 </style>
 </head>
 <body>
@@ -190,7 +195,7 @@ const TIPOS_ARM=[['NENHUM','0'],['ZILO','1'],['METAL','2'],['FIO DE NYLON','3'],
 const MOD={13:'M8 12 Q8 8 12 8 H50 Q54 8 54 12 V30 Q54 40 44 40 H18 Q8 40 8 30 Z',14:'M6 10 Q30 4 54 12 Q53 34 40 40 H18 Q8 38 6 10 Z',15:'M8 10 H54 Q55 30 40 40 Q20 44 10 30 Q6 20 8 10 Z',16:'M14 24 A17 17 0 1 0 48 24 A17 17 0 1 0 14 24 Z',17:'M6 14 Q30 6 55 12 Q51 32 34 35 H20 Q8 32 6 14 Z',18:'M8 6 H54 V38 Q54 43 49 43 H13 Q8 43 8 38 Z',19:'M10 12 Q30 5 52 12 Q55 30 40 40 Q24 44 14 36 Q6 26 10 12 Z',20:'M8 9 H54 Q54 32 42 40 H20 Q8 32 8 9 Z',21:'M8 12 Q8 7 14 7 H48 Q54 7 54 13 V28 Q54 40 42 40 H20 Q8 40 8 28 Z'};
 const ROT={A_CONFERIR:'A CONFERIR',AGUARDANDO_APROVACAO:'AGUARDANDO APROVAÇÃO',APROVADO:'APROVADO · AGUARDANDO ROBÔ',ENVIADO:'ENVIADO À BRASLAB',DEVOLVIDO:'DEVOLVIDO À LOJA',CANCELADO:'CANCELADO'};
 
-let U=null, PED=[], SEL=null, FILTRO='A_CONFERIR', EQ=[], RASC=null, IMG={};
+let REGRAS={}; let U=null, PED=[], SEL=null, FILTRO='A_CONFERIR', EQ=[], RASC=null, IMG={};
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const up=v=>v==null?null:String(v).trim().toUpperCase()||null;
@@ -257,6 +262,7 @@ function iniciar(){
   if(!APROVA.includes(U.r))$('nav.abas').classList.add('hide');
   $('#recarregar').onclick=()=>carregar(true);$('#busca').oninput=desenharLista;
   api('armacao_modelos?select=modelo,imagem').then(l=>{(l||[]).forEach(x=>IMG[x.modelo]=x.imagem);if(RASC)desenharDetalhe();if(!$('#abaEquiv').classList.contains('hide'))desenharImgs();}).catch(()=>{});
+  if(APROVA.includes(U.r))api('robo_regras?select=chave,valor').then(l=>{(l||[]).forEach(x=>REGRAS[x.chave]=x.valor);if(RASC)desenharDetalhe();}).catch(()=>{});
   carregar();setInterval(()=>{if(!RASC)carregar();},60000);
 }
 function abrirAba(a){
@@ -365,6 +371,14 @@ function desenharDetalhe(){
     <div class="fld"><label for="obs">OBSERVAÇÃO PARA O LABORATÓRIO</label><textarea id="obs" rows="2" ${des}>${esc(p.observacao||'')}</textarea></div>
   </section>
 
+  ${APROVA.includes(U.r)&&['APROVADO','ENVIADO'].includes(p.status)?`<section class="card">
+    <div class="rodape"><h2 style="font-size:18px">4. FAZER O PEDIDO NA BRASLAB</h2><a href="https://web.braslaboptical.com.br/laboratorio" target="_blank" rel="noopener" class="btn min" style="display:inline-flex;align-items:center;text-decoration:none">ABRIR WEBPEDIDOS</a></div>
+    <p class="muted" style="margin:0">DADOS NA ORDEM DAS ABAS DO WEBPEDIDOS (LENTES + SERVIÇOS). CLIQUE EM COPIAR E COLE NO PORTAL.</p>
+    ${blocoBraslab(p)}
+    ${p.status==='APROVADO'?`<div class="rodape" style="align-items:flex-end"><div class="fld" style="min-width:260px"><label for="nPed">Nº DO PEDIDO NA BRASLAB</label><input id="nPed" inputmode="numeric" placeholder="EX.: 123456"></div>
+      <button type="button" class="btn ok" id="aEnviado">MARCAR COMO ENVIADO</button></div>`
+      :`<div class="aviso az">ENVIADO À BRASLAB: PEDIDO <strong>${esc(p.braslab_pedido||'')}</strong>${p.enviado_em?' · '+new Date(p.enviado_em).toLocaleString('pt-BR'):''}</div>`}
+  </section>`:''}
   <section class="card">
     <div id="falta"></div>
     ${p.braslab_pedido?`<div class="aviso az">PEDIDO NA BRASLAB: <strong>${esc(p.braslab_pedido)}</strong></div>`:''}
@@ -377,6 +391,24 @@ function desenharDetalhe(){
   ligarDetalhe();desenharAcoes();
 }
 
+function lenteAttr(p){const l=((p.pdv||{}).lentes||[])[0]||{};return l.atributos||{};}
+function servicoSugerido(p){
+  const a=lenteAttr(p),tipo=a.categoria==='multifocal'?'MULTIFOCAL':'VISÃO SIMPLES',idx=String(a.indice||''),trat=String(a.tratamento||'').toUpperCase();
+  const r=(REGRAS.regras_lente||[]).find(x=>x.tipo===tipo&&String(x.indice)===idx&&String(x.tratamento||'').toUpperCase()===trat);
+  if(r&&r.servico)return r.servico;
+  const palavras=(REGRAS.antirreflexo_identifica||['AR','ANTIRREFLEXO']);
+  const temAR=trat.split(/\s+/).some(w=>palavras.includes(w))||palavras.some(w=>w.length>2&&String(p.lente_pdv||'').toUpperCase().includes(w));
+  return temAR?(REGRAS.servico_antirreflexo||'C.O CLEAN'):'';
+}
+function blocoBraslab(p){
+  const r=o=>(p.receita||[]).find(x=>x.olho===o)||{};
+  const sg=v=>v==null||v===''?'':(Number(v)>0?'+':'')+Number(v).toFixed(2);
+  const linhas=[['sec','1. PEDIDO'],['ORDEM DE COMPRA',p.os],['sec','2. RECEITA'],['TIPO DE PRODUTO',p.braslab_tipo],['PRODUTO (OD E OE)',p.braslab_produto]];
+  ['OD','OE'].forEach(o=>{const x=r(o);linhas.push([o+' ESFÉRICO',sg(x.esf)],[o+' CILÍNDRICO',sg(x.cil)],[o+' EIXO',x.eixo??''],[o+' ADIÇÃO',sg(x.ad)],[o+' DNP',x.dnp??''],[o+' ALTURA',x.alt??'']);});
+  const sv=servicoSugerido(p);
+  linhas.push(['sec','3. SERVIÇOS'],['SERVIÇO',sv||'NENHUM'],['sec','4. ARMAÇÃO'],['MODELO',p.arm_modelo],['TIPO DE ARMAÇÃO',p.arm_tipo],['MHA',p.arm_mha],['MVA',p.arm_mva],['PONTE',p.arm_ponte],['DMA',p.arm_dma],['DIÂMETRO',p.arm_diametro??''],['SITUAÇÃO DO ARO',p.arm_situacao],['sec','7. OBS.'],['OBSERVAÇÃO',p.observacao||'']);
+  return `<table class="resumo">${linhas.map(([k,v])=>k==='sec'?`<tr class="sec"><td colspan="3">${v}</td></tr>`:`<tr><td class="k">${k}</td><td class="v">${esc(v??'')}</td><td style="width:90px;text-align:right">${v!=null&&v!==''&&v!=='NENHUM'?`<button type="button" class="btn min" data-copiar="${esc(v)}">COPIAR</button>`:''}</td></tr>`).join('')}</table>`;
+}
 function pendenciasPedido(p){const f=[];if(!p.braslab_tipo)f.push('TIPO NA BRASLAB');if(!p.braslab_produto)f.push('PRODUTO NA BRASLAB');return f;}
 function pendencias(p){
   const f=[];
@@ -401,6 +433,8 @@ function ligarDetalhe(){
   document.querySelectorAll('.tipos .chip').forEach(b=>b.onclick=()=>{RASC.arm_tipo=b.dataset.t;RASC.arm_tipo_codigo=b.dataset.c;sujo();desenharDetalhe();});
   const u=$('#usarPdv');if(u)u.onclick=()=>{RASC.receita=JSON.parse(JSON.stringify((RASC.pdv||{}).receita||[]));RASC.lente_pdv=((RASC.pdv||{}).lentes||[]).map(l=>l.produto).filter(Boolean)[0]||RASC.lente_pdv;RASC.grau_conferido=false;sujo();desenharDetalhe();};
   const se=$('#salvarEq');if(se)se.onclick=salvarEquivDoPedido;
+  document.querySelectorAll('[data-copiar]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copiar);toast('COPIADO: '+b.dataset.copiar);}catch(e){toast('NÃO FOI POSSÍVEL COPIAR.');}});
+  const en=$('#aEnviado');if(en)en.onclick=()=>{const n=up($('#nPed').value);if(!n){toast('INFORME O Nº DO PEDIDO NA BRASLAB.');return;}salvar('ENVIADO','ENVIADO À BRASLAB · PEDIDO '+n,null,n);};
 }
 
 function desenharAcoes(){
@@ -432,7 +466,7 @@ function pedirMotivo(t){
     d.onclose=()=>res(d.returnValue==='ok'&&up($('#dlgM').value)?up($('#dlgM').value):null);});
 }
 
-async function salvar(novo,acao,motivo){
+async function salvar(novo,acao,motivo,nPedido){
   const p=RASC,agora=new Date().toISOString(),quem=(U.n||U.u).toUpperCase();
   const corpo={receita:p.receita,grau_conferido:!!p.grau_conferido,braslab_tipo:p.braslab_tipo,braslab_produto:p.braslab_produto,braslab_valor:p.braslab_valor,
     arm_modelo:p.arm_modelo,arm_tipo:p.arm_tipo,arm_tipo_codigo:p.arm_tipo_codigo,arm_mha:p.arm_mha,arm_mva:p.arm_mva,arm_ponte:p.arm_ponte,arm_dma:p.arm_dma,
@@ -451,6 +485,7 @@ async function salvar(novo,acao,motivo){
     corpo.status=novo;hist.push({em:agora,por:quem,acao,motivo:motivo||undefined});
     if(novo==='AGUARDANDO_APROVACAO'){corpo.enviado_aprovacao_por=quem;corpo.enviado_aprovacao_em=agora;}
     if(novo==='APROVADO'){corpo.aprovado_por=quem;corpo.aprovado_em=agora;}
+    if(novo==='ENVIADO'){corpo.braslab_pedido=nPedido;corpo.enviado_em=agora;}
     if(novo==='DEVOLVIDO'){corpo.devolvido_motivo=motivo;corpo.devolvido_por=quem;corpo.devolvido_em=agora;}
     if(novo==='A_CONFERIR'){corpo.grau_conferido=false;corpo.grau_conferido_por=null;corpo.grau_conferido_em=null;corpo.devolvido_motivo=motivo;corpo.devolvido_por=quem;corpo.devolvido_em=agora;}
   }else hist.push({em:agora,por:quem,acao:'SALVO'});
