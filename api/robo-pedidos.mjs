@@ -122,7 +122,7 @@ async function preencher(seletor, valor, rotulo) {
   if (valor == null || valor === '') return
   const e = page.locator(seletor).first()
   if (!(await e.count())) { anota(`campo não encontrado: ${rotulo}`); return }
-  try { await e.fill(String(valor)); await e.dispatchEvent('change').catch(() => {}); await e.dispatchEvent('blur').catch(() => {}) }
+  try { await e.fill(String(valor), { timeout: 5000 }); await e.dispatchEvent('change').catch(() => {}); await e.dispatchEvent('blur').catch(() => {}) }
   catch (x) { anota(`não preencheu ${rotulo}: ${String(x.message).slice(0, 80)}`) }
 }
 // selects com select2: muda pelo jQuery (dispara o onchange do portal); sem jQuery usa selectOption
@@ -241,10 +241,23 @@ async function fazer(p, R) {
     else anota('campo de busca de serviço continua escondido')
     anota('lista de serviços: ' + await page.evaluate(() => { const m = [...document.querySelectorAll('.modal.show, .modal.in, [id*=ervico]')].find((e) => e.offsetParent); return m ? m.innerText.replace(/\s+/g, ' ').slice(0, 600) : 'nenhuma janela de serviços visível' }).catch((x) => 'erro ' + x.message))
     await foto('3a Serviços lista')
-    const item = page.getByText(new RegExp(servico.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'))
-    const n = await item.count()
-    anota(`serviço "${servico}": ${n} resultado(s) na tela`)
-    if (n > 1) { await item.nth(1).click().catch(() => {}); await page.waitForTimeout(1500) }
+    // na lista "Serviços / Tratamentos", acha a linha do serviço (ignorando pontos e espaços) e clica no "+"
+    const alvoSv = servico.normalize('NFD').replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+    const add = await page.evaluate((alvo) => {
+      const n = (t) => String(t).normalize('NFD').replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+      const linhas = [...document.querySelectorAll('tr')].filter((tr) => tr.offsetParent && tr.cells.length >= 3)
+      const tr = linhas.find((l) => n(l.cells[1]?.innerText || '').includes(alvo))
+      if (!tr) return 'não achei na lista (' + linhas.slice(0, 12).map((l) => (l.cells[1]?.innerText || '').trim()).join(' | ') + ')'
+      const b = tr.querySelector('button, a, i, img, [onclick]') && [...tr.querySelectorAll('button, a, [onclick], i, img')].pop()
+      if (!b) return 'achei "' + tr.cells[1].innerText.trim() + '" mas sem botão +'
+      b.click(); return 'adicionado: ' + tr.cells[0].innerText.trim() + ' ' + tr.cells[1].innerText.trim()
+    }, alvoSv).catch((x) => 'erro ' + x.message)
+    anota('serviço ' + servico + ': ' + add)
+    await page.waitForTimeout(2000)
+    await fecharAlerta('serviço')
+    await foto('3b Serviço adicionado')
+    await page.locator('#close_servicos').click({ timeout: 3000 }).catch(() => page.keyboard.press('Escape').catch(() => {}))
+    await page.waitForTimeout(1000)
   }
   await foto('3 Serviços')
 
@@ -263,7 +276,9 @@ async function fazer(p, R) {
   const inv4 = await inventario()
 
   // 5. Paciente e Obs.
-  await aba('Paciente'); await foto('5 Paciente')
+  await aba('Paciente')
+  await preencher('#paciente', String(p.cliente || '').slice(0, 60), 'paciente')
+  await foto('5 Paciente')
   await aba('Obs.')
   if (p.observacao) await preencher('#message', p.observacao, 'observação')
   await foto('6 Obs')
