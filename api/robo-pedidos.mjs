@@ -52,7 +52,11 @@ const PERIGO = /(enviar|gravar|salvar|finaliz|confirmar|incluirpedido|novopedido
 let modoEnvio = false
 
 async function abrir() {
-  navegador = await chromium.launch({ executablePath: await chromiumBin.executablePath(), args: chromiumBin.args, headless: true })
+  const exe = await chromiumBin.executablePath()   // extrai o Chromium e as bibliotecas em /tmp
+  // o pacote só ajusta estes caminhos quando é carregado; aqui garantimos que o Chromium ache as bibliotecas extraídas
+  if (!String(process.env.LD_LIBRARY_PATH || '').includes('/tmp/al2023/lib')) process.env.LD_LIBRARY_PATH = ['/tmp/al2023/lib', process.env.LD_LIBRARY_PATH].filter(Boolean).join(':')
+  process.env.FONTCONFIG_PATH ||= '/tmp/fonts'
+  navegador = await chromium.launch({ executablePath: exe, args: chromiumBin.args, headless: true, env: { ...process.env } })
   context = await navegador.newContext({ locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', viewport: { width: 1366, height: 900 } })
   await context.route('**/*', (route) => {
     const req = route.request(), m = req.method()
