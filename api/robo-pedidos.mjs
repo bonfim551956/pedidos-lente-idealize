@@ -168,7 +168,7 @@ async function fazer(p, R) {
   await entrar()
   await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' })
   await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
-  const menu = page.getByRole('link', { name: /Lentes\s*\+\s*servi/i }).first()
+  const menu = page.locator('a', { hasText: /^\s*Lentes\s*\+\s*servi/i }).first()
   if (await menu.count()) { await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForURL(/laboratorio/, { timeout: TEMPO }).catch(() => {}) }
   else anota('menu Lentes+servicos não encontrado na página inicial')
   await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
