@@ -1,0 +1,285 @@
+// Robô de Pedidos de Lente (Óticas Idealize) — aprovado pelo Diego em 16/12/2026 ("pode fazezr").
+// Roda na Vercel em São Paulo (a Braslab bloqueia acesso de fora do Brasil). Acordado pelo banco do ADM (pg_cron)
+// a cada 5 minutos quando há pedido aprovado na fila; processa 1 pedido por chamada.
+// Pega na tela "Pedidos de lente" (banco do ADM) os pedidos APROVADOS pelo diretor, entra no WebPedidos da
+// Braslab e preenche o pedido em "Lentes + serviços".
+//   • Modo TESTE (padrão): preenche, tira prints de cada aba e NÃO ENVIA. Salva os prints e um relatório no pedido.
+//   • Modo ENVIAR: só depois que a tela de confirmação for mapeada e o Diego liberar em Cadastros.
+// O log só mostra contagens: nenhum dado de cliente, nenhuma senha.
+import { chromium } from 'playwright-core'
+import chromiumBin from '@sparticuz/chromium'
+
+const { BRASLAB_LOGIN, BRASLAB_SENHA } = process.env
+const ADM_URL = 'https://xxmrdadnchxdsfinvzsp.supabase.co'
+const ADM_CHAVE = process.env.ADM_CHAVE || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh4bXJkYWRuY2h4ZHNmaW52enNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM0MzI2NDgsImV4cCI6MjA5OTAwODY0OH0.vq3SGXJjmqJ68rcl-nplayx4L_xhy7VMtOAkbvlsep8'
+const BRASLAB = 'https://web.braslaboptical.com.br'
+const TEMPO = 30000
+const MAX_PEDIDOS = 1
+
+const espera = (ms) => new Promise((r) => setTimeout(r, ms))
+const H = { apikey: ADM_CHAVE, Authorization: `Bearer ${ADM_CHAVE}`, 'Content-Type': 'application/json' }
+async function adm(caminho, opc = {}) {
+  const r = await fetch(`${ADM_URL}/rest/v1/${caminho}`, { ...opc, headers: { ...H, ...(opc.headers || {}) } })
+  if (!r.ok) throw new Error(`ADM ${caminho.split('?')[0]}: HTTP ${r.status} ${(await r.text()).slice(0, 200)}`)
+  const t = await r.text(); return t ? JSON.parse(t) : null
+}
+const patch = (id, corpo, filtro = '') => adm(`pedidos_lente?id=eq.${encodeURIComponent(id)}${filtro}`,
+  { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(corpo) })
+
+// ---------- regras ----------
+const TIPO_COD = { 'MULTIFOCAL': 'M', 'MULTIFOCAL ACABADO': 'A', 'BIFOCAL': 'B', 'VS SURFAÇADO': 'S', 'VISÃO SIMPLES': 'L', 'INTERMEDIÁRIA': 'I' }
+const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
+const grau = (v) => (v == null || v === '' ? '' : (Number(v) > 0 ? '+' : '') + Number(v).toFixed(2))
+
+function servicoSugerido(p, R) {
+  const a = (((p.pdv || {}).lentes || [])[0] || {}).atributos || {}
+  const tipo = a.categoria === 'multifocal' ? 'MULTIFOCAL' : 'VISÃO SIMPLES'
+  const idx = String(a.indice || ''), trat = String(a.tratamento || '').toUpperCase()
+  const r = (R.regras_lente || []).find((x) => x.tipo === tipo && String(x.indice) === idx && String(x.tratamento || '').toUpperCase() === trat)
+  if (r && r.servico) return r.servico
+  const palavras = R.antirreflexo_identifica || ['AR', 'ANTIRREFLEXO']
+  const temAR = trat.split(/\s+/).some((w) => palavras.includes(w)) || palavras.some((w) => w.length > 2 && String(p.lente_pdv || '').toUpperCase().includes(w))
+  return temAR ? (R.servico_antirreflexo || 'C.O CLEAN') : ''
+}
+
+// ---------- navegador ----------
+let navegador, context, page
+const rede = []        // requisições que não são GET (para mapear o portal)
+const bloqueadas = []
+const PERIGO = /(enviar|gravar|salvar|finaliz|confirmar|incluirpedido|novopedido|cadastrarpedido)/i
+let modoEnvio = false
+
+async function abrir() {
+  navegador = await chromium.launch({ executablePath: await chromiumBin.executablePath(), args: chromiumBin.args, headless: true })
+  context = await navegador.newContext({ locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', viewport: { width: 1366, height: 900 } })
+  await context.route('**/*', (route) => {
+    const req = route.request(), m = req.method()
+    let caminho = ''; try { caminho = new URL(req.url()).pathname } catch {}
+    if (m !== 'GET') {
+      rede.push(`${m} ${caminho}`)
+      // no modo TESTE nada que pareça gravar pedido sai do navegador
+      if (!modoEnvio && PERIGO.test(caminho) && !/auth|login/i.test(caminho)) { bloqueadas.push(`${m} ${caminho}`); return route.abort() }
+    }
+    return route.continue()
+  })
+  context.setDefaultTimeout(TEMPO)
+  page = await context.newPage()
+  page.on('dialog', async (d) => { rede.push('DIALOGO: ' + d.message().slice(0, 160)); await d.dismiss().catch(() => {}) })
+}
+
+async function entrar() {
+  if (!BRASLAB_LOGIN || !BRASLAB_SENHA) throw new Error('Login da Braslab não configurado (Secrets).')
+  await page.goto(`${BRASLAB}/auth/login?acesso=braslab-prod&sistema=otica`, { waitUntil: 'domcontentloaded' })
+  if (!new URL(page.url()).pathname.startsWith('/auth')) return
+  await page.waitForTimeout(3000)
+  const u = page.getByPlaceholder('Informe seu login')
+  const achou = await u.waitFor({ timeout: 20000 }).then(() => true).catch(() => false)
+  if (!achou) {
+    // diagnóstico do login (sem dados de cliente): caminho, título, campos e começo do texto
+    const d = await page.evaluate(() => ({ caminho: location.pathname + location.search, titulo: document.title.slice(0, 80),
+      campos: [...document.querySelectorAll('input,button')].map((e) => `${e.tagName}:${e.type || ''}:${e.id || e.name || ''}:${e.placeholder || e.innerText || ''}`.slice(0, 80)).slice(0, 20),
+      texto: (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 400) })).catch(() => ({}))
+    console.log('Login Braslab — tela encontrada:', JSON.stringify(d))
+    await foto('login')
+    throw new Error('Tela de login da Braslab diferente do esperado: ' + JSON.stringify(d).slice(0, 600))
+  }
+  await u.fill(BRASLAB_LOGIN)
+  await page.getByPlaceholder('Informe sua senha').fill(BRASLAB_SENHA)
+  await page.getByRole('button', { name: 'ENTRAR' }).click()
+  const ok = await page.waitForURL((x) => !x.pathname.startsWith('/auth'), { timeout: TEMPO }).then(() => true).catch(() => false)
+  if (!ok) throw new Error('A Braslab recusou o login do robô.')
+}
+
+const prints = []
+async function foto(nome) {
+  const b = await page.screenshot({ type: 'jpeg', quality: 45, fullPage: false }).catch(() => null)
+  if (b) prints.push({ nome, img: 'data:image/jpeg;base64,' + b.toString('base64') })
+}
+async function aba(nome) {
+  const t = page.getByRole('tab', { name: nome })
+  if (await t.count()) { await t.first().click().catch(() => {}); await page.waitForTimeout(700) }
+}
+// inventário dos campos visíveis: id, name, tipo, valor e opções — serve para mapear o formulário
+async function inventario() {
+  return page.evaluate(() => [...document.querySelectorAll('input,select,textarea')].filter((e) => e.offsetParent || e.tagName === 'SELECT')
+    .map((e) => {
+      const o = { t: e.tagName.toLowerCase() + (e.type ? ':' + e.type : ''), id: e.id || undefined, n: e.name || undefined }
+      if (e.tagName === 'SELECT') { o.v = e.value; o.op = e.options.length; o.ex = [...e.options].slice(0, 4).map((x) => x.value + '=' + x.text.slice(0, 30)) }
+      else if (e.type !== 'password') o.v = String(e.value || '').slice(0, 40)
+      return o
+    }).filter((o) => o.id || o.n).slice(0, 160))
+}
+const passos = []
+const anota = (s) => { passos.push(s); console.log('·', s.replace(/\d{3,}/g, '#')) }
+
+async function preencher(seletor, valor, rotulo) {
+  if (valor == null || valor === '') return
+  const e = page.locator(seletor).first()
+  if (!(await e.count())) { anota(`campo não encontrado: ${rotulo}`); return }
+  try { await e.fill(String(valor)); await e.dispatchEvent('change').catch(() => {}); await e.dispatchEvent('blur').catch(() => {}) }
+  catch (x) { anota(`não preencheu ${rotulo}: ${String(x.message).slice(0, 80)}`) }
+}
+// selects com select2: muda pelo jQuery (dispara o onchange do portal); sem jQuery usa selectOption
+async function escolher(id, valor, rotulo) {
+  const ok = await page.evaluate(({ id, valor }) => {
+    const el = document.getElementById(id); if (!el) return 'sem campo'
+    const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim()
+    const opt = [...el.options].find((o) => o.value === String(valor)) || [...el.options].find((o) => n(o.text).startsWith(n(valor)))
+    if (!opt) return 'sem opção (' + [...el.options].slice(0, 6).map((o) => o.value + '=' + o.text.slice(0, 15)).join('|') + ')'
+    if (window.jQuery) window.jQuery(el).val(opt.value).trigger('change')
+    else { el.value = opt.value; el.dispatchEvent(new Event('change', { bubbles: true })) }
+    return 'ok'
+  }, { id, valor }).catch((x) => 'erro ' + x.message)
+  anota(`${rotulo}: ${ok}`)
+  return ok === 'ok'
+}
+// espera a lista de produtos carregar e escolhe o produto pelo nome
+async function escolherProduto(id, nome) {
+  const alvo = norm(nome)
+  const achou = await page.waitForFunction(({ id }) => { const el = document.getElementById(id); return el && el.options.length > 1 }, { id }, { timeout: 25000 }).then(() => true).catch(() => false)
+  if (!achou) { anota(`lista de produtos ${id} não carregou`); return false }
+  const r = await page.evaluate(({ id, alvo }) => {
+    const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
+    const el = document.getElementById(id), ops = [...el.options]
+    const o = ops.find((x) => n(x.text) === alvo) || ops.find((x) => n(x.text).startsWith(alvo)) || ops.find((x) => n(x.text).includes(alvo))
+    if (!o) return { ok: false, total: ops.length, ex: ops.slice(1, 6).map((x) => x.text.slice(0, 40)) }
+    if (window.jQuery) window.jQuery(el).val(o.value).trigger('change'); else { el.value = o.value; el.dispatchEvent(new Event('change', { bubbles: true })) }
+    return { ok: true, texto: o.text }
+  }, { id, alvo })
+  anota(`produto ${id}: ${r.ok ? 'escolhido ' + r.texto : 'NÃO achado entre ' + r.total + ' (ex.: ' + (r.ex || []).join(' | ') + ')'}`)
+  return r.ok
+}
+
+async function fazer(p, R) {
+  passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0
+  const rx = (o) => (p.receita || []).find((x) => x.olho === o) || {}
+  const tipoCod = TIPO_COD[norm(p.braslab_tipo) === 'VS SURFACADO' ? 'VS SURFAÇADO' : (p.braslab_tipo || '').toUpperCase()]
+  if (!p.braslab_produto || !tipoCod) throw new Error('Pedido sem tipo/produto da Braslab.')
+  const servico = servicoSugerido(p, R)
+  anota(`modo ${modoEnvio ? 'ENVIAR' : 'TESTE'} · tipo ${p.braslab_tipo} (${tipoCod}) · produto ${p.braslab_produto} · serviço ${servico || 'nenhum'}`)
+
+  // entra (se ainda não entrou) e abre "Lentes+servicos" pelo menu, como uma pessoa faria (a página não abre direto pelo endereço)
+  await entrar()
+  await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' })
+  await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+  const menu = page.getByRole('link', { name: /Lentes\s*\+\s*servi/i }).first()
+  if (await menu.count()) { await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForURL(/laboratorio/, { timeout: TEMPO }).catch(() => {}) }
+  else anota('menu Lentes+servicos não encontrado na página inicial')
+  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
+  const pronto = await page.locator('#oc, #longeEsfericoOD, [role=tab]').first().waitFor({ timeout: 30000 }).then(() => true).catch(() => false)
+  const diag = await page.evaluate(() => ({ caminho: location.pathname, titulo: document.title.slice(0, 60), campos: document.querySelectorAll('input,select').length,
+    texto: (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 300) })).catch(() => ({}))
+  anota(`tela do pedido ${pronto ? 'carregou' : 'NÃO carregou'}: ${JSON.stringify(diag)}`)
+  if (!pronto) { await foto('tela'); throw new Error('A tela Lentes+serviços não carregou: ' + JSON.stringify(diag).slice(0, 250)) }
+  await page.waitForTimeout(1500)
+  // aceita o aviso de entrada ("Estou de acordo"), se aparecer
+  const acordo = page.getByRole('button', { name: 'Estou de acordo' })
+  if (await acordo.isVisible().catch(() => false)) { await acordo.click(); anota('aviso inicial: estou de acordo') }
+  const inv0 = await inventario()
+
+  // 1. Pedido
+  await aba('Pedido')
+  await preencher('#autorizou', (p.aprovado_por || 'IDEALIZE').slice(0, 30), 'solicitante')
+  await preencher('#oc', p.os, 'ordem de compra')
+  await foto('1 Pedido')
+
+  // 2. Receita
+  await aba('Receita')
+  for (const o of ['OD', 'OE']) {
+    await escolher('tipo' + o, tipoCod, 'tipo ' + o)
+    await page.waitForTimeout(1500)
+    await escolherProduto('linha' + o, p.braslab_produto)
+    const x = rx(o)
+    await preencher('#longeEsferico' + o, grau(x.esf ?? 0), 'esférico ' + o)
+    await preencher('#longeCilindrico' + o, x.cil ? grau(x.cil) : '', 'cilíndrico ' + o)
+    await preencher('#longeEixo' + o, x.cil ? x.eixo : '', 'eixo ' + o)
+    await preencher('#adicao' + o, x.ad ? grau(x.ad) : '', 'adição ' + o)
+    await preencher('#dnp' + o, x.dnp, 'DNP ' + o)
+    await preencher('#altura' + o, x.alt, 'altura ' + o)
+  }
+  const incluir = page.getByText(/INCLUIR\s*\/?\s*ATUALIZAR PRODUTO/i)
+  if (await incluir.count()) { await incluir.first().click().catch(() => {}); await page.waitForTimeout(2500); anota('clicou INCLUIR/ATUALIZAR PRODUTO') }
+  else anota('botão INCLUIR/ATUALIZAR PRODUTO não encontrado')
+  await foto('2 Receita')
+  const inv2 = await inventario()
+
+  // 3. Serviços
+  await aba('Serviços')
+  if (servico) {
+    await preencher('#inputSearchServico', servico, 'busca serviço')
+    await page.waitForTimeout(2500)
+    const item = page.getByText(new RegExp(servico.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'))
+    const n = await item.count()
+    anota(`serviço "${servico}": ${n} resultado(s) na tela`)
+    if (n > 1) { await item.nth(1).click().catch(() => {}); await page.waitForTimeout(1500) }
+  }
+  await foto('3 Serviços')
+
+  // 4. Armação
+  await aba('Armação')
+  if (p.arm_modelo) {
+    const r = await page.evaluate((n) => { if (typeof window.selecionarModelo === 'function') { window.selecionarModelo(n); return 'ok' } return 'função selecionarModelo não existe' }, Number(p.arm_modelo)).catch((x) => 'erro ' + x.message)
+    anota(`modelo ${p.arm_modelo}: ${r}`)
+  }
+  if (p.arm_tipo_codigo != null) await escolher('armacao', p.arm_tipo_codigo, 'tipo de armação')
+  await preencher('#mha', p.arm_mha, 'MHA'); await preencher('#mva', p.arm_mva, 'MVA')
+  await preencher('#ponte', p.arm_ponte, 'ponte'); await preencher('#dma', p.arm_dma, 'DMA')
+  await preencher('#diametro', p.arm_diametro, 'diâmetro')
+  if (p.arm_situacao) await escolher('situacaoAro', p.arm_situacao === 'USADO' ? 'USADO' : 'NOVO', 'situação do aro')
+  await foto('4 Armação')
+  const inv4 = await inventario()
+
+  // 5. Paciente e Obs.
+  await aba('Paciente'); await foto('5 Paciente')
+  await aba('Obs.')
+  if (p.observacao) await preencher('#message', p.observacao, 'observação')
+  await foto('6 Obs')
+  const inv6 = await inventario()
+
+  if (!modoEnvio) {
+    return { situacao: 'SIMULADO', relatorio: { passos: [...passos], rede: [...rede], bloqueadas: [...bloqueadas], campos: { inicio: inv0, receita: inv2, armacao: inv4, obs: inv6 } } }
+  }
+  throw new Error('Modo ENVIAR ainda não liberado: falta mapear a tela de confirmação do pedido.')
+}
+
+// ---------- principal ----------
+async function principal(token) {
+  const ok = await adm('rpc/robo_lente_token_ok', { method: 'POST', body: JSON.stringify({ p: token || '' }) })
+  if (ok !== true) return { status: 401, corpo: { erro: 'acesso negado' } }
+  const regras = await adm('robo_regras?select=chave,valor')
+  const R = {}; (regras || []).forEach((x) => { R[x.chave] = x.valor })
+  modoEnvio = String(R.robo_modo || 'TESTE').toUpperCase() === 'ENVIAR'
+  const fila = await adm(`pedidos_lente?select=*&status=eq.APROVADO&robo_situacao=eq.AGUARDANDO&order=aprovado_em.asc&limit=${MAX_PEDIDOS}`)
+  const res = { fila: fila.length, modo: modoEnvio ? 'ENVIAR' : 'TESTE', feitos: [] }
+  if (!fila.length) return { status: 200, corpo: res }
+  await abrir()
+  for (const p0 of fila) {
+    // reserva o pedido (se outra chamada já pegou, pula)
+    const r = await patch(p0.id, { robo_situacao: 'PROCESSANDO', robo_em: new Date().toISOString(), robo_tentativas: (p0.robo_tentativas || 0) + 1 }, '&robo_situacao=eq.AGUARDANDO')
+    if (!r || !r.length) continue
+    const p = r[0]
+    try {
+      const out = await fazer(p, R)
+      await patch(p.id, { robo_situacao: out.situacao, robo_mensagem: JSON.stringify(out.relatorio).slice(0, 60000), robo_print: JSON.stringify(prints), robo_em: new Date().toISOString() })
+      res.feitos.push(out.situacao)
+    } catch (e) {
+      await foto('erro')
+      await patch(p.id, { robo_situacao: 'ERRO', robo_mensagem: JSON.stringify({ erro: String(e.message).slice(0, 300), passos, rede, bloqueadas }).slice(0, 60000), robo_print: JSON.stringify(prints), robo_em: new Date().toISOString() }).catch(() => {})
+      res.feitos.push('ERRO')
+    }
+  }
+  return { status: 200, corpo: res }
+}
+
+export default async function handler(req, res) {
+  const token = req.headers['x-robo-token'] || (req.query && req.query.t)
+  try {
+    const r = await principal(token)
+    res.status(r.status).json(r.corpo)
+  } catch (e) {
+    console.error('Falha geral:', e.message)
+    res.status(500).json({ erro: 'falha geral' })
+  } finally {
+    await navegador?.close().catch(() => {}); navegador = null
+  }
+}
