@@ -130,6 +130,26 @@ dialog::backdrop{background:rgba(15,15,15,.5)}
       <div><button class="btn" type="button" id="eqNova">+ NOVA EQUIVALÊNCIA</button></div>
     </section>
     <section class="card">
+      <h2 style="font-size:20px">REGRAS DE LENTE · O QUE VEM NA OS → O QUE PEDIR NA BRASLAB</h2>
+      <p class="muted" style="margin:0">O ROBÔ OLHA TIPO + ÍNDICE + TRATAMENTO DA LENTE VENDIDA E PEDE O PRODUTO DA LINHA. VALE ANTES DA EQUIVALÊNCIA POR NOME.</p>
+      <div class="ovf"><table class="eq"><thead><tr><th>TIPO NA OS</th><th style="width:90px">ÍNDICE</th><th>TRATAMENTO</th><th>PRODUTO BRASLAB</th><th>SERVIÇO</th><th style="width:110px"></th></tr></thead><tbody id="rlLinhas"></tbody></table></div>
+      <div><button class="btn" type="button" id="rlNova">+ NOVA REGRA</button></div>
+    </section>
+    <section class="card">
+      <h2 style="font-size:20px">GRAU E ARMAÇÃO</h2>
+      <div class="grid3" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
+        <div class="fld"><label>VISÃO SIMPLES</label><div style="min-height:44px;display:flex;align-items:center">SE O GRAU CABE NA LENTE PRONTA → PEDE PRONTA</div></div>
+        <div class="fld"><label for="gEsf">GRAU ALTO: ESFÉRICO ACIMA DE (±)</label><input id="gEsf" inputmode="decimal"></div>
+        <div class="fld"><label for="gCil">GRAU ALTO: CILÍNDRICO ACIMA DE (±)</label><input id="gCil" inputmode="decimal"></div>
+        <div class="fld"><label for="gIdx">GRAU ALTO VAI PARA O ÍNDICE</label><input id="gIdx" placeholder="VAZIO = DIRETOR DECIDE NA APROVAÇÃO"></div>
+        <div class="fld"><label for="gMultiZilo">MULTIFOCAL EM ZILO: ÍNDICE</label><input id="gMultiZilo"></div>
+        <div class="fld"><label for="gMultiMetal">MULTIFOCAL EM METAL: ÍNDICE</label><input id="gMultiMetal" placeholder="VAZIO = DIRETOR DECIDE NA APROVAÇÃO"></div>
+        <div class="fld"><label for="gZilo">ZILO: ESFÉRICO ACIMA DE (±) VAI PARA 1.67</label><input id="gZilo" inputmode="decimal"></div>
+        <div class="fld"><label for="gPoli">SEMPRE POLICARBONATO (1.59) NAS ARMAÇÕES (UMA POR LINHA)</label><textarea id="gPoli" rows="2"></textarea></div>
+      </div>
+      <div class="rodape"><span class="muted">ORDEM: ARMAÇÃO → GRAU → REGRA DE LENTE. CAMPO VAZIO OU CASO SEM REGRA: O ROBÔ NÃO ESCOLHE SOZINHO, O PEDIDO VAI PARA O DIRETOR DECIDIR.</span><button type="button" class="btn pri" id="gSalvar">SALVAR GRAU E ARMAÇÃO</button></div>
+    </section>
+    <section class="card">
       <h2 style="font-size:20px">REGRAS DO ROBÔ DE PEDIDOS</h2>
       <p class="muted" style="margin:0">O ROBÔ SEGUE ESTAS REGRAS AO MONTAR O PEDIDO NA BRASLAB.</p>
       <div class="grid3" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">
@@ -149,7 +169,7 @@ dialog::backdrop{background:rgba(15,15,15,.5)}
 </div>
 </div>
 
-<datalist id="dlBraslab"></datalist>
+<div id="catalogos"></div>
 <dialog id="dlg"><form method="dialog" style="display:flex;flex-direction:column;gap:12px">
   <h2 id="dlgT" style="font-size:16px"></h2>
   <div class="fld"><label for="dlgM">MOTIVO</label><textarea id="dlgM" rows="3" required></textarea></div>
@@ -163,7 +183,6 @@ const UNIDADE='saovicente';
 const H={'Content-Type':'application/json',apikey:SB_KEY,Authorization:'Bearer '+SB_KEY};
 const PERFIS_OK=['adm','supervisor','diretor'];
 const APROVA=['diretor']; // aprovar, produto Braslab, devolver e Cadastros: só diretor. Os demais perfis veem a tela do ADM
-const BRASLAB_VS=["AIRWEAR CRIZAL EASY PRO BLUE UV", "AIRWEAR CRIZAL NATURAL LOOK BLUE UV", "AIRWEAR CRIZAL ROCK BLUE UV", "AIRWEAR CRIZAL SAPPHIRE HR BLUE UV", "AIRWEAR TRANS GENS CINZA", "AIRWEAR TRANS GENS CINZA CRIZAL NATURAL LOOK BLUE UV", "AIRWEAR TRANS GENS CINZA CRIZAL SAPPHIRE HR", "C.O. 1.50 INC", "C.O. 1.50 INC ACIMA DE 200", "C.O. 1.59 POLI INC", "C.O. 1.59 POLI INC CIL ACIMA 2.00", "C.O. A.R 1.67 BLUE UV AR AZUL", "C.O. A.R. 1.50 TRANSITIONS GENS", "C.O. A.R. 1.56", "C.O. A.R. 1.56 BLUE UV", "C.O. A.R. 1.56 BLUE UV AR AZUL", "C.O. A.R. 1.56 BLUE UV AR AZUL CIL. ACIMA 2.00", "C.O. A.R. 1.56 BLUE UV CIL. ACIMA 2.00", "C.O. A.R. 1.56 CIL. ACIMA 2.00", "C.O. A.R. 1.56 FOTO", "C.O. A.R. 1.56 FOTO CIL ACIMA 2.00", "C.O. A.R. 1.56 PHOTOGUARD GREY", "C.O. A.R. 1.56 PHOTOGUARD GREY CIL ACIMA 2.00", "C.O. A.R. 1.59 POLI", "C.O. A.R. 1.59 POLI BLUE UV", "C.O. A.R. 1.59 POLI BLUE UV AR AZUL", "C.O. A.R. 1.59 POLI BLUE UV AR AZUL CIL. ACIMA 2.00", "C.O. A.R. 1.59 POLI BLUE UV CIL. ACIMA 2.00", "C.O. A.R. 1.59 POLI BLUE UV CIL. ACIMA 4.00", "C.O. A.R. 1.59 POLI CIL. ACIMA 2.00", "C.O. A.R. 1.59 POLI CIL. ACIMA 4.00", "C.O. A.R. 1.59 POLI FOTO", "C.O. A.R. 1.59 POLI PHOTOGUARD GREY", "C.O. A.R. 1.61", "C.O. A.R. 1.61 BLUE UV", "C.O. A.R. 1.61 CIL. ACIMA 2.00", "C.O. A.R. 1.67", "C.O. A.R. 1.67 CIL. ACIMA 2.00", "C.O. A.R. 1.67 BLUE UV", "C.O. A.R. 1.74", "EYEZEN START STOCK 1.60 CRIZAL SAPPHIRE HR BLUE UV", "HB VISION 1.50 CR TRANSITIONS GENS CINZA", "HB VISION 1.56 BLUE LIGHT UV", "HB VISION 1.56 BLUE LIGHT UV EXT", "HB VISION 1.56 FOTO CINZA", "HB VISION 1.56 PHOTOGUARD GREY", "HB VISION 1.56 PHOTOGUARD GREY EXT", "HB VISION 1.56 UV 400", "HB VISION 1.56 UV 400 EXT", "HB VISION 1.59 POLI", "HB VISION 1.59 POLI BLUE LIGHT UV", "HB VISION 1.59 POLI BLUE LIGHT UV EXT", "HB VISION 1.59 POLI EXT", "HB VISION 1.59 POLI PHOTOGUARD GREY", "HB VISION 1.61", "HB VISION 1.61 BLUE LIGHT UV", "HB VISION 1.61 EXT", "HB VISION 1.67", "HB VISION 1.67 BLUE LIGHT UV", "HB VISION 1.67 EXT", "HB VISION 1.74", "KODAK 1.50 TRANS GENS CINZA NO REFLEX", "KODAK 1.56 BLUE UV", "KODAK 1.67 BLUE UV", "KODAK CITY 1.56", "KODAK CITY 1.67", "KODAK CITY POLY", "KODAK INTRO 1.56", "KODAK INTRO 1.56 PHOTO CINZA", "KODAK INTRO POLY", "KODAK POLY BLUE UV", "ORMA CRIZAL EASY PRO BLUE UV", "ORMA CRIZAL NATURAL LOOK BLUE UV", "ORMA CRIZAL PREVENCIA BLUE UV", "ORMA CRIZAL ROCK BLUE UV", "ORMA CRIZAL SAPPHIRE HR BLUE UV", "ORMA TRANS GENS CINZA", "ORMA TRANS GENS CINZA CRIZAL EASY", "POLARIZADA CINZA 2.2", "STYLIS 1.67 CRIZAL NATURAL LOOK BLUE UV", "STYLIS 1.67 CRIZAL SAPPHIRE HR BLUE UV", "STYLIS 1.74 CRIZAL SAPPHIRE HR", "SWISS ASF 1.56 BLUE UV", "SWISS ASF 1.61 BLUE UV", "SWISS ASF 1.67 BLUE UV", "SWISS UV 1.50 CR TRANS GENS CINZA", "SWISS UV 1.56", "SWISS UV 1.56 EXT", "SWISS UV 1.56 FOTO CINZA", "SWISS UV 1.56 PHOTOGUARD GREY", "SWISS UV 1.56 PHOTOGUARD GREY EXT", "SWISS UV 1.59 POLI", "SWISS UV 1.59 POLI EXT", "SWISS UV 1.59 POLI PHOTOGUARD GREY", "SWISS UV 1.61", "SWISS UV 1.61 EXT", "SWISS UV 1.67", "SWISS UV 1.67 EXT", "SWISS UV 1.74", "VDT LENS 1.56 BLUE LIGHT UV ASF", "VDT LENS 1.56 PHOTOGUARD GREY", "VDT LENS 1.56 PHOTOGUARD GREY EXT", "VDT LENS 1.56 UV400", "VDT LENS 1.56 UV400 EXT", "VDT LENS 1.59 POLI", "VDT LENS 1.59 POLI BLUE LIGHT UV", "VDT LENS 1.59 POLI BLUE LIGHT UV EXT", "VDT LENS 1.59 POLI EXT", "VDT LENS 1.59 POLI PHOTOGUARD GREY", "VDT LENS 1.61", "VDT LENS 1.61 BLUE LIGHT UV ASF", "VDT LENS 1.61 EXT", "VDT LENS 1.67", "VDT LENS 1.67 BLUE LIGHT UV ASF", "VDT LENS 1.67 EXT"];
 const TIPOS_PRODUTO=['VISÃO SIMPLES','VISÃO SIMPLES SURFAÇADO','MULTIFOCAL','MULTIFOCAL ACABADO','BIFOCAL','VISÃO INTERMEDIÁRIA'];
 // Tipos de armação exatamente como a Braslab lista (código = valor no portal)
 const TIPOS_ARM=[['NENHUM','0'],['ZILO','1'],['METAL','2'],['FIO DE NYLON','3'],['FIO DE AÇO','4'],['BALGRIFF','5'],['SEGURANÇA','6'],['PINO DUP./TAMBOR','8'],['OPTYL','10'],['SEGURANÇA OPTYL','11'],['SEGURANÇA ZILO','12']];
@@ -178,6 +197,20 @@ const up=v=>v==null?null:String(v).trim().toUpperCase()||null;
 const num=v=>{if(v==null||String(v).trim()==='')return null;const n=Number(String(v).replace(',','.'));return isFinite(n)?n:null;};
 const fmt=v=>v==null||v===''?'':(typeof v==='number'?v.toFixed(2).replace('.',','):v);
 const sinal=v=>v==null?'':(v>0?'+':'')+Number(v).toFixed(2).replace('.',',');
+// Catálogo de lentes da Braslab por tipo de produto (tabela braslab_produtos, copiada do portal)
+const CAT={};
+const dlId=t=>'dl_'+Math.max(0,TIPOS_PRODUTO.indexOf(t));
+async function catalogo(tipo){
+  if(!tipo||CAT[tipo])return;
+  CAT[tipo]='carregando';const nomes=[];
+  try{for(let de=0;;de+=1000){
+      const r=await fetch(SB_URL+'/rest/v1/braslab_produtos?select=nome&ativo=is.true&tipo=eq.'+encodeURIComponent(tipo)+'&order=nome.asc',{headers:{...H,'Range-Unit':'items',Range:de+'-'+(de+999)}});
+      if(!r.ok)throw 0;const l=await r.json();l.forEach(x=>nomes.push(x.nome));if(l.length<1000)break;}
+    CAT[tipo]=nomes;
+    let dl=document.getElementById(dlId(tipo));if(!dl){dl=document.createElement('datalist');dl.id=dlId(tipo);$('#catalogos').appendChild(dl);}
+    dl.innerHTML=nomes.map(n=>`<option value="${esc(n)}">`).join('');
+  }catch(e){delete CAT[tipo];toast('NÃO FOI POSSÍVEL CARREGAR O CATÁLOGO DA BRASLAB.');}
+}
 function toast(t){const d=document.createElement('div');d.className='toast';d.setAttribute('role','status');d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),2800);}
 
 async function api(path,opt={}){
@@ -220,7 +253,6 @@ $('#sair').onclick=()=>{localStorage.removeItem('pl_sessao');location.reload();}
 function iniciar(){
   $('#telaLogin').classList.add('hide');$('#app').classList.remove('hide');
   $('#quem').textContent=(U.n||U.u).toUpperCase()+' · '+U.r.toUpperCase()+' · SÃO VICENTE';
-  $('#dlBraslab').innerHTML=BRASLAB_VS.map(n=>`<option value="${esc(n)}">`).join('');
   document.querySelectorAll('nav.abas button').forEach(b=>b.onclick=()=>abrirAba(b.dataset.aba));
   if(!APROVA.includes(U.r))$('nav.abas').classList.add('hide');
   $('#recarregar').onclick=()=>carregar(true);$('#busca').oninput=desenharLista;
@@ -311,7 +343,7 @@ function desenharDetalhe(){
     <div class="grid3" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
       <div style="padding:12px;border-radius:8px;background:#F5F5F5"><div class="muted">ESCOLHIDA NA VENDA (PDV)</div><strong>${esc(p.lente_pdv||'—')}</strong></div>
       ${APROVA.includes(U.r)?`<div class="fld"><label for="bTipo">TIPO NA BRASLAB</label><select id="bTipo" ${desL}><option value="">SELECIONE</option>${TIPOS_PRODUTO.map(t=>`<option ${p.braslab_tipo===t?'selected':''}>${t}</option>`).join('')}</select></div>
-      <div class="fld"><label for="bProd">PRODUTO NA BRASLAB</label><input id="bProd" list="dlBraslab" value="${esc(p.braslab_produto||'')}" ${desL}></div>
+      <div class="fld"><label for="bProd">PRODUTO NA BRASLAB</label><input id="bProd" list="${dlId(p.braslab_tipo)}" placeholder="${p.braslab_tipo?'DIGITE PARTE DO NOME (EX.: MULTI C.O. PRO)':'ESCOLHA O TIPO PRIMEIRO'}" value="${esc(p.braslab_produto||'')}" ${desL}></div>
       <div class="fld"><label for="bValor">VALOR NA BRASLAB (R$)</label><input id="bValor" inputmode="decimal" value="${esc(fmt(p.braslab_valor))}" ${desL}></div>`:''}
     </div>
     ${el?`<div><button type="button" class="btn min" id="salvarEq">SALVAR COMO EQUIVALÊNCIA DESTA LENTE</button> <span class="muted">PRÓXIMOS PEDIDOS COM ESTA LENTE JÁ CHEGAM PREENCHIDOS.</span></div>`:''}
@@ -361,7 +393,8 @@ function ligarDetalhe(){
   document.querySelectorAll('table.rx input').forEach(i=>i.onchange=()=>{const r=rx(i.dataset.o);r[i.dataset.k]=num(i.value);if(RASC.grau_conferido){RASC.grau_conferido=false;}sujo();desenharDetalhe();});
   const g=$('#grauOk');if(g)g.onclick=()=>{RASC.grau_conferido=true;RASC._grauMudou=true;sujo();desenharDetalhe();};
   const gd=$('#grauDesfaz');if(gd)gd.onclick=()=>{RASC.grau_conferido=false;RASC._grauMudou=true;sujo();desenharDetalhe();};
-  [['#bTipo','braslab_tipo',up],['#bProd','braslab_produto',up],['#bValor','braslab_valor',num],['#arm_situacao','arm_situacao',up],['#obs','observacao',up]]
+  const bt=$('#bTipo');if(bt){if(RASC.braslab_tipo)catalogo(RASC.braslab_tipo);bt.onchange=async()=>{RASC.braslab_tipo=up(bt.value);sujo();await catalogo(RASC.braslab_tipo);desenharDetalhe();};}
+  [['#bProd','braslab_produto',up],['#bValor','braslab_valor',num],['#arm_situacao','arm_situacao',up],['#obs','observacao',up]]
     .forEach(([s,k,f])=>{const e=$(s);if(e)e.onchange=()=>{RASC[k]=f(e.value);sujo();desenharAcoes();};});
   ['arm_mha','arm_mva','arm_ponte','arm_dma','arm_diametro'].forEach(k=>{const e=$('#'+k);if(e)e.onchange=()=>{RASC[k]=num(e.value);sujo();desenharAcoes();};});
   document.querySelectorAll('.modelo').forEach(b=>b.onclick=()=>{RASC.arm_modelo=Number(b.dataset.m);sujo();desenharDetalhe();});
@@ -457,10 +490,35 @@ function trocarImg(n,arq){
   };rd.readAsDataURL(arq);
 }
 const linhas=v=>String(v||'').split('\n').map(x=>x.trim().toUpperCase()).filter(Boolean);
+const TIPOS_OS=['VISÃO SIMPLES','MULTIFOCAL'];
+let RL=[];
+function linhaRl(r,i){return `<tr data-i="${i}">
+  <td><select data-k="tipo" aria-label="Tipo na OS">${TIPOS_OS.map(t=>`<option ${r.tipo===t?'selected':''}>${t}</option>`).join('')}</select></td>
+  <td><input data-k="indice" value="${esc(r.indice||'')}" aria-label="Índice"></td>
+  <td><input data-k="tratamento" value="${esc(r.tratamento||'')}" aria-label="Tratamento" placeholder="EX.: AR, BLUE AR, INCOLOR"></td>
+  <td><input data-k="produto" list="${dlId(r.tipo)}" value="${esc(r.produto||'')}" aria-label="Produto Braslab"></td>
+  <td><input data-k="servico" value="${esc(r.servico||'')}" aria-label="Serviço"></td>
+  <td><button type="button" class="btn min perigo" data-rm="${i}">REMOVER</button></td></tr>`;}
+function lerRl(){return [...document.querySelectorAll('#rlLinhas tr')].map(tr=>{const g=k=>up(tr.querySelector(`[data-k="${k}"]`).value);return {tipo:g('tipo'),indice:g('indice'),tratamento:g('tratamento'),produto:g('produto'),servico:g('servico')};}).filter(r=>r.indice||r.produto);}
+function desenharRl(){
+  $('#rlLinhas').innerHTML=RL.map(linhaRl).join('')+`<tr><td colspan="6"><button type="button" class="btn pri" id="rlSalvar">SALVAR REGRAS DE LENTE</button></td></tr>`;
+  RL.forEach(r=>catalogo(r.tipo));
+  document.querySelectorAll('#rlLinhas [data-k="tipo"]').forEach(sel=>sel.onchange=()=>{const inp=sel.closest('tr').querySelector('[data-k="produto"]');inp.setAttribute('list',dlId(sel.value));catalogo(sel.value);});
+  document.querySelectorAll('#rlLinhas [data-rm]').forEach(b=>b.onclick=()=>{RL=lerRl();RL.splice(Number(b.dataset.rm),1);desenharRl();});
+  $('#rlSalvar').onclick=()=>gravarRegra('regras_lente',lerRl(),'REGRAS DE LENTE SALVAS');
+}
+async function gravarRegra(chave,valor,msg){
+  if(!APROVA.includes(U.r)){toast('SÓ DIRETOR ALTERA AS REGRAS.');return;}
+  try{await api('robo_regras?on_conflict=chave',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify([{chave,valor,atualizado_por:(U.n||U.u).toUpperCase()}])});toast(msg);carregarRegras();}
+  catch(e){toast('NÃO FOI POSSÍVEL SALVAR.');}
+}
 async function carregarRegras(){
   try{const l=await api('robo_regras?select=chave,valor,atualizado_por,updated_at');const R={};(l||[]).forEach(x=>R[x.chave]=x);
     $('#rMulti').value=(R.multifocal_prioridade?.valor||[]).join('\n');$('#rAR').value=R.servico_antirreflexo?.valor||'';
     $('#rARid').value=(R.antirreflexo_identifica?.valor||[]).join('\n');
+    RL=(R.regras_lente?.valor||[]);desenharRl();
+    const G=R.grau_armacao?.valor||{};$('#gEsf').value=G.esf_acima??'';$('#gCil').value=G.cil_acima??'';$('#gIdx').value=G.indice_grau_alto??'';
+    $('#gZilo').value=G.zilo_esf_167??'';$('#gMultiZilo').value=G.multifocal_zilo_indice??'';$('#gMultiMetal').value=G.multifocal_metal_indice??'';$('#gPoli').value=(G.armacao_poli||[]).join('\n');
     const u=R.multifocal_prioridade;$('#rInfo').textContent=u?'ÚLTIMA ALTERAÇÃO: '+(u.atualizado_por||'')+' · '+new Date(u.updated_at).toLocaleString('pt-BR'):'';
   }catch(e){$('#rInfo').textContent='NÃO FOI POSSÍVEL CARREGAR AS REGRAS.';}
 }
@@ -474,7 +532,9 @@ async function salvarRegras(){
 }
 async function carregarEq(){
   desenharImgs();carregarRegras();
-  $('#rSalvar').onclick=salvarRegras;['#rMulti','#rAR','#rARid'].forEach(id=>$(id).disabled=!APROVA.includes(U.r));
+  $('#rSalvar').onclick=salvarRegras;
+  $('#rlNova').onclick=()=>{RL=lerRl();RL.push({tipo:'VISÃO SIMPLES'});desenharRl();};
+  $('#gSalvar').onclick=()=>gravarRegra('grau_armacao',{esf_acima:num($('#gEsf').value),cil_acima:num($('#gCil').value),indice_grau_alto:up($('#gIdx').value),zilo_esf_167:num($('#gZilo').value),multifocal_zilo_indice:up($('#gMultiZilo').value),multifocal_metal_indice:up($('#gMultiMetal').value),armacao_poli:linhas($('#gPoli').value)},'GRAU E ARMAÇÃO SALVOS');['#rMulti','#rAR','#rARid'].forEach(id=>$(id).disabled=!APROVA.includes(U.r));
   try{EQ=await api('lente_equivalencia?order=lente_pdv.asc');}catch(e){EQ=[];}
   const tem=new Set(EQ.map(e=>e.lente_pdv));
   const sem=[...new Set(PED.map(p=>p.lente_pdv).filter(l=>l&&!tem.has(l)))];
@@ -486,12 +546,14 @@ function linhaEq(e){
   return `<tr data-id="${e.id||''}">
     <td><input data-k="lente_pdv" value="${esc(e.lente_pdv||'')}" aria-label="Lente no PDV" ${e.id?'readonly':''}></td>
     <td><select data-k="braslab_tipo" aria-label="Tipo Braslab"><option value="">—</option>${TIPOS_PRODUTO.map(t=>`<option ${e.braslab_tipo===t?'selected':''}>${t}</option>`).join('')}</select></td>
-    <td><input data-k="braslab_produto" list="dlBraslab" value="${esc(e.braslab_produto||'')}" aria-label="Produto Braslab"></td>
+    <td><input data-k="braslab_produto" list="${dlId(e.braslab_tipo)}" value="${esc(e.braslab_produto||'')}" aria-label="Produto Braslab"></td>
     <td><input data-k="braslab_valor" inputmode="decimal" value="${esc(fmt(e.braslab_valor))}" aria-label="Valor"></td>
     <td><input type="checkbox" data-k="ativo" ${e.ativo!==false?'checked':''} aria-label="Ativa" style="width:20px;height:20px;min-height:0;accent-color:#0E7490"></td>
     <td><button type="button" class="btn min pri" data-salvar>SALVAR</button></td></tr>`;
 }
 function ligarEq(){
+  document.querySelectorAll('#eqLinhas tr').forEach(tr=>{const sel=tr.querySelector('[data-k="braslab_tipo"]'),inp=tr.querySelector('[data-k="braslab_produto"]');
+    if(sel.value)catalogo(sel.value);sel.onchange=async()=>{inp.setAttribute('list',dlId(sel.value));await catalogo(sel.value);};});
   document.querySelectorAll('#eqLinhas [data-salvar]').forEach(b=>b.onclick=async()=>{
     const tr=b.closest('tr'),g=k=>tr.querySelector(`[data-k="${k}"]`);
     const row={lente_pdv:up(g('lente_pdv').value),braslab_tipo:up(g('braslab_tipo').value),braslab_produto:up(g('braslab_produto').value),
