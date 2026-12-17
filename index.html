@@ -408,8 +408,7 @@ function desenharDetalhe(){
     <div class="fld"><label>TIPO DE ARMAÇÃO (LISTA DA BRASLAB)</label></div>
     <div class="tipos">${TIPOS_ARM.map(([n,c])=>`<button type="button" class="chip" data-t="${n}" data-c="${c}" aria-pressed="${p.arm_tipo===n}" ${des}>${n}</button>`).join('')}</div>
     <div class="grid3">
-      ${[['arm_mha','ARO (MHA)'],['arm_mva','ALTURA DO ARO (MVA)'],['arm_ponte','PONTE'],['arm_dma','DIAGONAL MAIOR (DMA)'],['arm_diametro','DIÂMETRO']].map(([k,l])=>`<div class="fld"><label for="${k}">${l}</label><input id="${k}" inputmode="decimal" placeholder="MM" value="${esc(fmt(p[k])).replace(',00','')}" ${des}></div>`).join('')}
-      <div class="fld"><label for="arm_situacao">SITUAÇÃO DO ARO</label><select id="arm_situacao" ${des}><option value="">SELECIONE</option><option ${p.arm_situacao==='NOVO'?'selected':''}>NOVO</option><option ${p.arm_situacao==='USADO'?'selected':''}>USADO</option></select></div>
+      ${[['arm_mva','ALTURA (MVA)'],['arm_mha','HORIZONTAL (MHA)'],['arm_dma','DIAGONAL MAIOR (DMA)'],['arm_ponte','PONTE'],['arm_diametro','DIÂMETRO']].map(([k,l])=>`<div class="fld"><label for="${k}">${l}</label><input id="${k}" inputmode="decimal" placeholder="MM" value="${esc(fmt(p[k])).replace(',00','')}" ${des}></div>`).join('')}
     </div>
     <div class="fld"><label for="obs">OBSERVAÇÃO PARA O LABORATÓRIO</label><textarea id="obs" rows="2" ${des}>${esc(p.observacao||'')}</textarea></div>
   </section>
@@ -449,7 +448,7 @@ function blocoBraslab(p){
   const linhas=[['sec','1. PEDIDO'],['ORDEM DE COMPRA',p.os],['sec','2. RECEITA'],['TIPO DE PRODUTO',p.braslab_tipo],['PRODUTO (OD E OE)',p.braslab_produto]];if((p.pdv||{}).visao_simples_para)linhas.push(['VISÃO SIMPLES PARA',p.pdv.visao_simples_para]);
   ['OD','OE'].forEach(o=>{const x=r(o);linhas.push([o+' ESFÉRICO LONGE',sg(x.esf)],[o+' CILÍNDRICO',sg(x.cil)],[o+' EIXO',x.eixo??''],[o+' ADIÇÃO',sg(x.ad)],[o+' ESFÉRICO PERTO',sg(x.esf_perto)],[o+' DNP',x.dnp??''],[o+' ALTURA',x.alt??'']);});
   const sv=servicoSugerido(p);
-  linhas.push(['sec','3. SERVIÇOS'],['SERVIÇO',sv||'NENHUM'],['sec','4. ARMAÇÃO'],['MODELO',p.arm_modelo],['TIPO DE ARMAÇÃO',p.arm_tipo],['MHA',p.arm_mha],['MVA',p.arm_mva],['PONTE',p.arm_ponte],['DMA',p.arm_dma],['DIÂMETRO',p.arm_diametro??''],['SITUAÇÃO DO ARO',p.arm_situacao],['sec','7. OBS.'],['OBSERVAÇÃO',p.observacao||'']);
+  linhas.push(['sec','3. SERVIÇOS'],['SERVIÇO',sv||'NENHUM'],['sec','4. ARMAÇÃO'],['MODELO',p.arm_modelo],['TIPO DE ARMAÇÃO',p.arm_tipo],['ALTURA (MVA)',p.arm_mva],['HORIZONTAL (MHA)',p.arm_mha],['DIAGONAL MAIOR (DMA)',p.arm_dma],['PONTE',p.arm_ponte],['DIÂMETRO',p.arm_diametro??''],['sec','7. OBS.'],['OBSERVAÇÃO',p.observacao||'']);
   return `<table class="resumo">${linhas.map(([k,v])=>k==='sec'?`<tr class="sec"><td colspan="3">${v}</td></tr>`:`<tr><td class="k">${k}</td><td class="v">${esc(v??'')}</td><td style="width:90px;text-align:right">${v!=null&&v!==''&&v!=='NENHUM'?`<button type="button" class="btn min" data-copiar="${esc(v)}">COPIAR</button>`:''}</td></tr>`).join('')}</table>`;
 }
 // como o robô vai pedir (mesma regra do robô): lente pronta, regra de lente ou escolha manual
@@ -478,13 +477,23 @@ function regraDe(p){
   return r?{via:'LENTES + SERVIÇOS',tipo:'MULTIFOCAL',produto:(r.candidatas||[]).length?'A MAIS BARATA ENTRE: '+[r.produto,...r.candidatas].join(' · '):r.produto}:null;
 }
 function pendenciasPedido(p){if(regraDe(p))return [];const f=[];if(!p.braslab_tipo)f.push('TIPO NA BRASLAB');if(!p.braslab_produto)f.push('PRODUTO NA BRASLAB');return f;}
+// medidas que a Braslab recusa (aro, altura e diagonal entre 25 e 80; altura e horizontal não passam da diagonal; altura não passa da horizontal)
+function errosArmacao(p){
+  const e=[],v=k=>p[k]==null?null:Number(p[k]),mva=v('arm_mva'),mha=v('arm_mha'),dma=v('arm_dma'),pt=v('arm_ponte');
+  [['ALTURA',mva],['HORIZONTAL',mha],['DIAGONAL MAIOR',dma]].forEach(([n,x])=>{if(x!=null&&(x<25||x>80))e.push(n+' FORA DE 25 A 80');});
+  if(pt!=null&&(pt<8||pt>30))e.push('PONTE FORA DE 8 A 30');
+  if(mha!=null&&dma!=null&&mha>dma)e.push('HORIZONTAL MAIOR QUE A DIAGONAL');
+  if(mva!=null&&dma!=null&&mva>dma)e.push('ALTURA MAIOR QUE A DIAGONAL');
+  if(mva!=null&&mha!=null&&mva>mha)e.push('ALTURA MAIOR QUE A HORIZONTAL');
+  return e;
+}
 function pendencias(p){
   const f=[];
   if(!p.grau_conferido)f.push('CONFERIR O GRAU');
   if(!p.arm_modelo)f.push('MODELO DA ARMAÇÃO');
   if(!p.arm_tipo)f.push('TIPO DE ARMAÇÃO');
-  ['arm_mha','arm_mva','arm_ponte','arm_dma'].forEach((k,i)=>{if(p[k]==null)f.push(['ARO','ALTURA DO ARO','PONTE','DIAGONAL MAIOR'][i]);});
-  if(!p.arm_situacao)f.push('SITUAÇÃO DO ARO');
+  ['arm_mva','arm_mha','arm_dma','arm_ponte'].forEach((k,i)=>{if(p[k]==null)f.push(['ALTURA','HORIZONTAL','DIAGONAL MAIOR','PONTE'][i]);});
+  f.push(...errosArmacao(p));
   return f;
 }
 
@@ -494,7 +503,7 @@ function ligarDetalhe(){
   const g=$('#grauOk');if(g)g.onclick=()=>{RASC.grau_conferido=true;RASC._grauMudou=true;sujo();desenharDetalhe();};
   const gd=$('#grauDesfaz');if(gd)gd.onclick=()=>{RASC.grau_conferido=false;RASC._grauMudou=true;sujo();desenharDetalhe();};
   const bt=$('#bTipo');if(bt){if(RASC.braslab_tipo)catalogo(RASC.braslab_tipo);bt.onchange=async()=>{RASC.braslab_tipo=up(bt.value);sujo();await catalogo(RASC.braslab_tipo);desenharDetalhe();};}
-  [['#bProd','braslab_produto',up],['#bValor','braslab_valor',num],['#arm_situacao','arm_situacao',up],['#obs','observacao',up]]
+  [['#bProd','braslab_produto',up],['#bValor','braslab_valor',num],['#obs','observacao',up]]
     .forEach(([s,k,f])=>{const e=$(s);if(e)e.onchange=()=>{RASC[k]=f(e.value);sujo();desenharAcoes();};});
   ['arm_mha','arm_mva','arm_ponte','arm_dma','arm_diametro'].forEach(k=>{const e=$('#'+k);if(e)e.onchange=()=>{RASC[k]=num(e.value);sujo();desenharAcoes();};});
   document.querySelectorAll('.modelo').forEach(b=>b.onclick=()=>{RASC.arm_modelo=Number(b.dataset.m);sujo();desenharDetalhe();});
