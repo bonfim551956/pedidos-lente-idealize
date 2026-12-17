@@ -358,11 +358,12 @@ function desenharDetalhe(){
     <div class="rodape"><h2 style="font-size:18px">2. LENTE</h2><span class="muted">${APROVA.includes(U.r)?'O PRODUTO DA BRASLAB É ESCOLHIDO POR QUEM FAZ O PEDIDO':'CONFIRA SE É A LENTE DA RECEITA. SE ESTIVER ERRADA, CORRIJA NA OS DO PDV'}</span></div>
     <div class="grid3" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
       <div style="padding:12px;border-radius:8px;background:#F5F5F5"><div class="muted">ESCOLHIDA NA VENDA (PDV)</div><strong>${esc(p.lente_pdv||'—')}</strong></div>
-      ${APROVA.includes(U.r)?`<div class="fld"><label for="bTipo">TIPO NA BRASLAB</label><select id="bTipo" ${desL}><option value="">SELECIONE</option>${TIPOS_PRODUTO.map(t=>`<option ${p.braslab_tipo===t?'selected':''}>${t}</option>`).join('')}</select></div>
+      ${(()=>{const g=regraDe(p);return g?`<div style="padding:12px;border-radius:8px;background:#E6F4F1"><div class="muted">O ROBÔ VAI PEDIR EM ${g.via}</div><strong>${esc(g.produto)}</strong>${g.via==='LENTES PRONTAS'?'<div class="muted">PELA REGRA DE LENTE PRONTA · NÃO PRECISA ESCOLHER</div>':g.manual?'<div class="muted">ESCOLHIDA À MÃO</div>':'<div class="muted">PELA REGRA DE LENTE · NÃO PRECISA ESCOLHER</div>'}</div>`:`<div style="padding:12px;border-radius:8px;background:#FDF2E3"><div class="muted">SEM REGRA PARA ESTA LENTE</div><strong>ESCOLHA O PRODUTO NA BRASLAB</strong></div>`;})()}
+      ${APROVA.includes(U.r)&&!prontaDe(p)?`<div class="fld"><label for="bTipo">TIPO NA BRASLAB</label><select id="bTipo" ${desL}><option value="">SELECIONE</option>${TIPOS_PRODUTO.map(t=>`<option ${p.braslab_tipo===t?'selected':''}>${t}</option>`).join('')}</select></div>
       <div class="fld"><label for="bProd">PRODUTO NA BRASLAB</label><input id="bProd" list="${dlId(p.braslab_tipo)}" placeholder="${p.braslab_tipo?'DIGITE PARTE DO NOME (EX.: MULTI C.O. PRO)':'ESCOLHA O TIPO PRIMEIRO'}" value="${esc(p.braslab_produto||'')}" ${desL}></div>
       <div class="fld"><label for="bValor">VALOR NA BRASLAB (R$)</label><input id="bValor" inputmode="decimal" value="${esc(fmt(p.braslab_valor))}" ${desL}></div>`:''}
     </div>
-    ${el?`<div><button type="button" class="btn min" id="salvarEq">SALVAR COMO EQUIVALÊNCIA DESTA LENTE</button> <span class="muted">PRÓXIMOS PEDIDOS COM ESTA LENTE JÁ CHEGAM PREENCHIDOS.</span></div>`:''}
+    ${el&&!prontaDe(p)?`<div><button type="button" class="btn min" id="salvarEq">SALVAR COMO EQUIVALÊNCIA DESTA LENTE</button> <span class="muted">PRÓXIMOS PEDIDOS COM ESTA LENTE JÁ CHEGAM PREENCHIDOS.</span></div>`:''}
   </section>
 
   <section class="card">
@@ -419,7 +420,32 @@ function blocoBraslab(p){
   linhas.push(['sec','3. SERVIÇOS'],['SERVIÇO',sv||'NENHUM'],['sec','4. ARMAÇÃO'],['MODELO',p.arm_modelo],['TIPO DE ARMAÇÃO',p.arm_tipo],['MHA',p.arm_mha],['MVA',p.arm_mva],['PONTE',p.arm_ponte],['DMA',p.arm_dma],['DIÂMETRO',p.arm_diametro??''],['SITUAÇÃO DO ARO',p.arm_situacao],['sec','7. OBS.'],['OBSERVAÇÃO',p.observacao||'']);
   return `<table class="resumo">${linhas.map(([k,v])=>k==='sec'?`<tr class="sec"><td colspan="3">${v}</td></tr>`:`<tr><td class="k">${k}</td><td class="v">${esc(v??'')}</td><td style="width:90px;text-align:right">${v!=null&&v!==''&&v!=='NENHUM'?`<button type="button" class="btn min" data-copiar="${esc(v)}">COPIAR</button>`:''}</td></tr>`).join('')}</table>`;
 }
-function pendenciasPedido(p){const f=[];if(!p.braslab_tipo)f.push('TIPO NA BRASLAB');if(!p.braslab_produto)f.push('PRODUTO NA BRASLAB');return f;}
+// como o robô vai pedir (mesma regra do robô): lente pronta, regra de lente ou escolha manual
+function prontaDe(p){
+  const a=lenteAttr(p),trat=String(a.tratamento||'').toUpperCase(),idx=String(a.indice||'');
+  const semCil=(p.receita||[]).every(x=>!Number(x.cil));
+  const tipo=a.categoria==='multifocal'?(semCil?'MULTIFOCAL SEM CILÍNDRICO':null):'VISÃO SIMPLES';
+  if(!tipo)return null;
+  const poli=((REGRAS.grau_armacao||{}).armacao_poli||[]).map(x=>String(x).toUpperCase());
+  if(p.arm_tipo&&poli.includes(String(p.arm_tipo).toUpperCase()))return null;
+  return (REGRAS.prontas||[]).find(r=>r.tipo===tipo&&String(r.tratamento||'').toUpperCase()===trat&&(!r.indice||String(r.indice)===idx))||null;
+}
+function regraDe(p){
+  const pr=prontaDe(p);
+  if(pr){const cilAlto=(p.receita||[]).some(x=>Math.abs(Number(x.cil||0))>2);
+    return {via:'LENTES PRONTAS',tipo:pr.tipo==='VISÃO SIMPLES'?'VISÃO SIMPLES':'MULTIFOCAL ACABADO',produto:pr.produto+(cilAlto?' (VERSÃO CIL. ACIMA 2.00)':'')};}
+  if(p.braslab_produto)return {via:'LENTES + SERVIÇOS',tipo:p.braslab_tipo,produto:p.braslab_produto,manual:true};
+  const a=lenteAttr(p),tipo=a.categoria==='multifocal'?'MULTIFOCAL':'VISÃO SIMPLES',idx=String(a.indice||''),trat=String(a.tratamento||'').toUpperCase();
+  if(tipo!=='MULTIFOCAL')return null;
+  // exceções: armação poli e grau alto (Cadastros → Grau e armação) ficam para escolha manual
+  const G=REGRAS.grau_armacao||{},rx=p.receita||[];
+  if(p.arm_tipo&&(G.armacao_poli||[]).map(x=>String(x).toUpperCase()).includes(String(p.arm_tipo).toUpperCase()))return null;
+  if(G.esf_acima!=null&&rx.some(x=>Math.abs(Number(x.esf||0))>Number(G.esf_acima)))return null;
+  if(G.cil_acima!=null&&rx.some(x=>Math.abs(Number(x.cil||0))>Number(G.cil_acima)))return null;
+  const r=(REGRAS.regras_lente||[]).find(x=>x.tipo===tipo&&String(x.indice)===idx&&String(x.tratamento||'').toUpperCase()===trat);
+  return r?{via:'LENTES + SERVIÇOS',tipo:'MULTIFOCAL',produto:r.produto}:null;
+}
+function pendenciasPedido(p){if(regraDe(p))return [];const f=[];if(!p.braslab_tipo)f.push('TIPO NA BRASLAB');if(!p.braslab_produto)f.push('PRODUTO NA BRASLAB');return f;}
 function pendencias(p){
   const f=[];
   if(!p.grau_conferido)f.push('CONFERIR O GRAU');
