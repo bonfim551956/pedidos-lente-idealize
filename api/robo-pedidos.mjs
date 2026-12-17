@@ -460,10 +460,25 @@ async function enviarPedido() {
   return textos.join(' || ') + ' || ' + corpo
 }
 
+// regra automática de multifocal (Cadastros → Regras de lente), fora as exceções: armação poli e grau alto (Cadastros → Grau e armação)
+function regraMultifocal(p, R) {
+  const a = (((p.pdv || {}).lentes || [])[0] || {}).atributos || {}
+  if (a.categoria !== 'multifocal') return null
+  const G = R.grau_armacao || {}
+  if (p.arm_tipo && (G.armacao_poli || []).map(norm).includes(norm(p.arm_tipo))) return null
+  const rx = p.receita || []
+  if (G.esf_acima != null && rx.some((x) => Math.abs(Number(x.esf || 0)) > Number(G.esf_acima))) return null
+  if (G.cil_acima != null && rx.some((x) => Math.abs(Number(x.cil || 0)) > Number(G.cil_acima))) return null
+  return (R.regras_lente || []).find((r) => r.tipo === 'MULTIFOCAL' && String(r.indice) === String(a.indice || '') && String(r.tratamento || '').toUpperCase() === String(a.tratamento || '').toUpperCase()) || null
+}
 async function fazer(p, R) {
   passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0
   const pronta = escolherPronta(p, R)
   if (pronta) return fazerPronta(p, R, pronta)
+  if (!p.braslab_produto) {
+    const rm = regraMultifocal(p, R)
+    if (rm) { p.braslab_tipo = 'MULTIFOCAL'; p.braslab_produto = rm.produto; anota(`produto pela regra de lente: ${rm.produto}`) }
+  }
   const rx = (o) => (p.receita || []).find((x) => x.olho === o) || {}
   const tipoCod = TIPO_COD[norm(p.braslab_tipo) === 'VS SURFACADO' ? 'VS SURFAÇADO' : (p.braslab_tipo || '').toUpperCase()]
   if (!p.braslab_produto || !tipoCod) throw new Error('Pedido sem tipo/produto da Braslab.')
