@@ -742,10 +742,11 @@ async function gradeEstoque(produto, itens, enviar) {
       const el = document.getElementById(id)
       if (!el) return { ...it, ok: false, motivo: 'grau não existe na grade (' + nome + ')' }
       const v = (it.lentes / 2).toFixed(2).replace('.', ',')
+      el.focus(); el.dispatchEvent(new Event('focus'))
       el.value = v
-      try { if (window.validaFatorInputGradeMapa) window.validaFatorInputGradeMapa(el, '0.5') } catch (e) {}
-      try { if (window.atualizaQtd) window.atualizaQtd(el.value, el.id) } catch (e) {}
+      el.dispatchEvent(new Event('input', { bubbles: true }))
       el.dispatchEvent(new Event('change', { bubbles: true }))
+      el.dispatchEvent(new Event('blur')); el.blur()
       return { ...it, ok: true, nome, valor: el.value, estoqueBraslab: el.getAttribute('data-stock') }
     })
   }, { itens, prefixo })
@@ -756,7 +757,7 @@ async function gradeEstoque(produto, itens, enviar) {
   // botão de pôr no carrinho
   const botoes = await page.evaluate(() => [...document.querySelectorAll('button,a,[onclick]')].filter((e) => e.offsetParent).map((e) => ((e.innerText || '').trim() || e.title || e.id || e.className || '').toString().replace(/\s+/g, ' ').slice(0, 40) + '{' + (e.getAttribute('onclick') || '').slice(0, 60) + '}').filter((t) => /carrinho|adicion|cart|incluir/i.test(t))).catch(() => [])
   anota('botões de carrinho: ' + botoes.join(' | '))
-  const add = await page.evaluate(() => { const els = [...document.querySelectorAll('button,a,[onclick]')].filter((e) => e.offsetParent); const el = els.find((e) => /adicionar.*carrinho|addcarrinho|adicionaCarrinho|incluirCarrinho/i.test((e.getAttribute('onclick') || '') + ' ' + (e.title || '') + ' ' + (e.innerText || '') + ' ' + (e.id || ''))) || els.find((e) => /carrinho/i.test((e.getAttribute('onclick') || '') + (e.id || '')) && !/visualizar|finaliz/i.test((e.innerText || '') + (e.getAttribute('onclick') || ''))); if (!el) return 'não achei'; el.click(); return 'cliquei ' + ((el.innerText || '').trim() || el.id || el.getAttribute('onclick')).slice(0, 60) }).catch((x) => 'erro ' + x.message)
+  const add = await page.evaluate(() => { const el = document.getElementById('BtnAdicionarCarrinho'); if (!el) return 'não achei'; el.click(); return 'cliquei BtnAdicionarCarrinho' }).catch((x) => 'erro ' + x.message)
   anota('adicionar: ' + add)
   if (/não achei|erro/.test(add)) throw new Error('Botão de adicionar a grade ao carrinho não encontrado.')
   pusNoCarrinho = true
