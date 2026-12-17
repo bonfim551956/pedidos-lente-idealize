@@ -757,7 +757,7 @@ async function gradeEstoque(produto, itens, enviar) {
   // botão de pôr no carrinho
   const botoes = await page.evaluate(() => [...document.querySelectorAll('button,a,[onclick]')].filter((e) => e.offsetParent).map((e) => ((e.innerText || '').trim() || e.title || e.id || e.className || '').toString().replace(/\s+/g, ' ').slice(0, 40) + '{' + (e.getAttribute('onclick') || '').slice(0, 60) + '}').filter((t) => /carrinho|adicion|cart|incluir/i.test(t))).catch(() => [])
   anota('botões de carrinho: ' + botoes.join(' | '))
-  const add = await page.evaluate(() => { const el = document.getElementById('BtnAdicionarCarrinho'); if (!el) return 'não achei'; el.click(); return 'cliquei BtnAdicionarCarrinho' }).catch((x) => 'erro ' + x.message)
+  const add = await page.evaluate(() => { const el = [...document.querySelectorAll('.BtnAdicionarCarrinho, #BtnAdicionarCarrinho')].find((e) => e.offsetParent) || document.querySelector('.BtnAdicionarCarrinho'); if (el) { el.click(); return 'cliquei BtnAdicionarCarrinho' } if (typeof window.add === 'function') { window.add(); return 'chamei add()' } return 'não achei' }).catch((x) => 'erro ' + x.message)
   anota('adicionar: ' + add)
   if (/não achei|erro/.test(add)) throw new Error('Botão de adicionar a grade ao carrinho não encontrado.')
   pusNoCarrinho = true
