@@ -181,6 +181,9 @@ function escolherPronta(p, R) {
   const semCil = (p.receita || []).every((x) => !Number(x.cil))
   const tipo = a.categoria === 'multifocal' ? (semCil ? 'MULTIFOCAL SEM CILÍNDRICO' : null) : 'VISÃO SIMPLES'
   if (!tipo) return null
+  // armação que exige poli 1.59 (Cadastros → grau e armação) não vai por pronta
+  const poli = ((R.grau_armacao || {}).armacao_poli || []).map(norm)
+  if (p.arm_tipo && poli.includes(norm(p.arm_tipo))) return null
   return (R.prontas || []).find((r) => r.tipo === tipo && String(r.tratamento || '').toUpperCase() === trat && (!r.indice || String(r.indice) === idx)) || null
 }
 // grau de cada olho para a pronta. Visão simples: a OS do PDV diz se é para LONGE ou PERTO (visao_simples_para).
@@ -291,8 +294,8 @@ async function fazerProntaTeste(p, R, regra) {
   await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
   const qIni = await qtdCarrinho()
   anota(`carrinho da loja antes de começar: ${qIni}`)
-  if (qIni && R.prontas_esvaziar_antes === true) { pusNoCarrinho = true; if (!(await esvaziarCarrinho('antes de começar'))) throw new Error('Não consegui esvaziar o carrinho da Braslab.'); await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' }) }
-  else if (qIni) throw new Error(`O carrinho da Braslab já tem ${qIni} item(ns) de outra pessoa/teste. O robô não mexe: esvazie ou finalize no portal e coloque de novo na fila.`)
+  // carrinho com itens: apaga tudo antes (evita pedido duplicado); os itens apagados ficam anotados no relatório
+  if (qIni) { if (!(await esvaziarCarrinho('antes de começar'))) throw new Error('O carrinho da Braslab tinha itens e não consegui esvaziar. Esvazie no portal.'); await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' }); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {}) }
   const abrirProntas = async () => {
     const menu = page.locator('a', { hasText: /^\s*Lentes\s*prontas/i }).first()
     if (await menu.count()) { await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForTimeout(4000) }
@@ -302,7 +305,7 @@ async function fazerProntaTeste(p, R, regra) {
   await abrirProntas()
   await foto('P1 Lentes prontas')
   const busca = page.locator('input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
-  const termo = multifocal ? 'MULTI' : regra.produto
+  const termo = regra.produto
   if (await busca.count()) { await busca.fill(termo).catch(() => {}); await busca.press('Enter').catch(() => {}); await page.waitForTimeout(4000); anota('buscou: ' + termo) }
   else anota('campo de busca não encontrado na tela de prontas')
   const nomes = await page.evaluate(() => [...document.querySelectorAll('a,button,div,span,h5,h6,p')].filter((e) => e.offsetParent && e.childElementCount === 0 && /C\.?O\.?|MULTI/i.test(e.textContent || '')).map((e) => e.textContent.replace(/\s+/g, ' ').trim()).filter((t) => t.length > 3 && t.length < 90)).catch(() => [])
@@ -324,7 +327,16 @@ async function fazerProntaTeste(p, R, regra) {
   await page.waitForTimeout(4000); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
   anota('tela do produto: ' + new URL(page.url()).pathname)
   // um par: mesmo grau nos dois olhos = 1 linha com 1,00 PR; graus diferentes = 0,50 PR em cada
-  const iguais = graus[0].esf === graus[1].esf && graus[0].cil === graus[1].cil
+  const iguais = graus[0].esf === graus[1].esf && graus[0].cil === graus[1].cil && graus[0].ad === graus[1].ad
+  // multifocal acabado: precisa do campo de adição na tela; sem ele não põe nada no carrinho
+  let campoAd = null
+  if (multifocal) {
+    campoAd = await page.evaluate(() => { const l = [...document.querySelectorAll('label,p,span,div')].find((x) => x.childElementCount === 0 && /^\s*adi[cç][aã]o\s*$/i.test(x.textContent)); const box = l && (l.closest('div')?.parentElement || l.parentElement); const i = (l && l.htmlFor && document.getElementById(l.htmlFor)) || (box && box.querySelector('input,select')); return i && i.id ? '#' + i.id : null }).catch(() => null)
+    const inv = await inventario()
+    anota('tela do multifocal acabado: campo adição=' + campoAd + ' · campos ' + JSON.stringify(inv.filter((x) => /Pedido/i.test(x.id || '')).slice(0, 10)))
+    await foto('P2 Multifocal acabado')
+    if (!campoAd) throw new Error('Tela do multifocal acabado sem campo de adição reconhecido — o robô não pediu. Mostre ao Claude para mapear.')
+  }
   const lotes = iguais ? [{ olhos: 'OD+OE', g: graus[0], qtd: 1 }] : graus.map((g) => ({ olhos: g.olho, g, qtd: 0.5 }))
   let k = 0
   for (const l of lotes) {
@@ -332,6 +344,7 @@ async function fazerProntaTeste(p, R, regra) {
     await preencher('#PedidoAtacado_Esferico', grau(l.g.esf), 'esférico')
     await preencher('#PedidoAtacado_Cilindrico', l.g.cil ? grau(l.g.cil) : '', 'cilíndrico')
     if (!l.g.cil) await page.locator('#PedidoAtacado_Cilindrico').fill('').catch(() => {})
+    if (campoAd) await preencher(campoAd, grau(l.g.ad), 'adição')
     const pesq = page.getByText(/PESQUISAR PRODUTOS/i).first()
     await pesq.click().catch(() => {}); await page.waitForTimeout(5000)
     // bloco "Resultado da Pesquisa": acha o container, mostra o html e marca o item
