@@ -465,7 +465,7 @@ function regraMultifocal(p, R) {
   const a = (((p.pdv || {}).lentes || [])[0] || {}).atributos || {}
   if (a.categoria !== 'multifocal') return null
   const G = R.grau_armacao || {}
-  if (p.arm_tipo && (G.armacao_poli || []).map(norm).includes(norm(p.arm_tipo))) return null
+  if (String(a.indice || '') !== '1.59' && p.arm_tipo && (G.armacao_poli || []).map(norm).includes(norm(p.arm_tipo))) return null
   const rx = p.receita || []
   if (G.esf_acima != null && rx.some((x) => Math.abs(Number(x.esf || 0)) > Number(G.esf_acima))) return null
   if (G.cil_acima != null && rx.some((x) => Math.abs(Number(x.cil || 0)) > Number(G.cil_acima))) return null
@@ -477,7 +477,20 @@ async function fazer(p, R) {
   if (pronta) return fazerPronta(p, R, pronta)
   if (!p.braslab_produto) {
     const rm = regraMultifocal(p, R)
-    if (rm) { p.braslab_tipo = 'MULTIFOCAL'; p.braslab_produto = rm.produto; anota(`produto pela regra de lente: ${rm.produto}`) }
+    if (rm) {
+      p.braslab_tipo = 'MULTIFOCAL'; p.braslab_produto = rm.produto; anota(`produto pela regra de lente: ${rm.produto}`)
+      // regra com outras opções: compara o valor do par na Braslab e pede a mais barata
+      if ((rm.candidatas || []).length) {
+        const lista = [rm.produto, ...rm.candidatas]
+        await entrar()
+        const cmp = await testarPrecos(p, lista, false)
+        const validos = cmp.itens.filter((x) => x.achado && x.par != null).sort((a, b) => a.par - b.par)
+        anota('comparação de preço: ' + cmp.itens.map((x) => `${x.produto} = ${x.par != null ? 'R$ ' + x.par.toFixed(2) : 'não atende'}`).join(' · '))
+        if (!validos.length) throw new Error('Nenhuma das lentes da regra foi aceita pela Braslab para este grau: ' + lista.join(', '))
+        p.braslab_produto = validos[0].produto
+        anota(`escolhida a mais barata: ${validos[0].produto} (R$ ${validos[0].par.toFixed(2)} o par)`)
+      }
+    }
   }
   const rx = (o) => (p.receita || []).find((x) => x.olho === o) || {}
   const tipoCod = TIPO_COD[norm(p.braslab_tipo) === 'VS SURFACADO' ? 'VS SURFAÇADO' : (p.braslab_tipo || '').toUpperCase()]
@@ -618,8 +631,8 @@ async function fazer(p, R) {
 }
 
 // lê o valor que a Braslab mostra para cada lente com a receita do pedido (não envia nada)
-async function testarPrecos(p, produtos) {
-  passos.length = 0; prints.length = 0
+async function testarPrecos(p, produtos, zerar = true) {
+  if (zerar) { passos.length = 0; prints.length = 0 }
   const rx = (o) => (p.receita || []).find((x) => x.olho === o) || {}
   await entrar()
   await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' })
@@ -658,8 +671,14 @@ async function testarPrecos(p, produtos) {
     // tudo que parece preço na tela (R$), com o texto em volta
     const precos = await page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => e.offsetParent && e.childElementCount === 0 && /R\$\s*[\d.,]+/.test(e.textContent || ''))
       .map((e) => { const caixa = e.closest('tr,li,div'); return (caixa ? caixa.innerText : e.textContent).replace(/\s+/g, ' ').trim().slice(0, 140) }).filter((t, i, a) => a.indexOf(t) === i).slice(0, 25)).catch(() => [])
-    anota(`${prod}: ${ok ? 'escolhido' : 'NÃO achado'} · preços na tela: ${precos.join(' || ')}`)
-    itens.push({ produto: prod, achado: ok, precos })
+    // valor do par = valor final da linha desta lente ÷ quantidade (0,50 = 1 lente)
+    const esc = prod.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const re = new RegExp(esc + '(?:\\s+SURF)?\\s+PR\\s+([\\d,]+)\\s+R\\$\\s*[\\d.,]+\\s+[\\d.,]+%\\s+R\\$\\s*([\\d.,]+)', 'i')
+    const num = (v) => Number(String(v).replace(/\./g, '').replace(',', '.'))
+    let par = null
+    for (const t of precos) { const m = t.match(re); if (m && num(m[1]) > 0) { par = Math.round(num(m[2]) / num(m[1]) * 100) / 100; break } }
+    anota(`${prod}: ${ok ? 'escolhido' : 'NÃO achado'} · par ${par != null ? 'R$ ' + par.toFixed(2) : 'sem valor'} · preços na tela: ${precos.join(' || ')}`)
+    itens.push({ produto: prod, achado: ok, par, precos })
     await foto(`T${k} ${prod}`)
   }
   return { itens }
