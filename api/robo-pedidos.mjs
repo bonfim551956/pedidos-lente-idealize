@@ -287,7 +287,7 @@ async function fazerProntaTeste(p, R, regra) {
   anota(`LENTES PRONTAS · regra ${regra.tipo} ${regra.indice || ''} ${regra.tratamento} → ${regra.produto} · modo ${String(R.prontas_modo || 'TESTE')}${para ? ' · OS do PDV: visão simples para ' + para : ''}`)
   anota('graus: ' + graus.map((g) => `${g.olho} esf ${grau(g.esf)} cil ${grau(g.cil)}${g.ad ? ' ad ' + grau(g.ad) : ''}`).join(' · ') + (graus[0].perto ? ' (PERTO)' : ' (LONGE)'))
   await entrar()
-  const existente = await consultarPorOC(p.os)
+  const existente = await consultarPorOC(p.oc)
   if (existente) anota('ATENÇÃO: já existe pedido na Braslab com esta OS')
   if (existente && modoEnvio) return { situacao: 'ENVIADO', pedido: existente, jaExistia: true, relatorio: { passos: [...passos], aviso: 'já existia pedido na Braslab com esta ordem de compra; não foi feito outro' } }
   await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' })
@@ -396,17 +396,17 @@ async function fazerProntaTeste(p, R, regra) {
   const itF = await itensFinalizar()
   anota('tela de finalizar: ' + new URL(page.url()).pathname + ' · itens: ' + itF.linhas.join(' | '))
   // preenche a ordem de compra só para o print (o robô NÃO clica em ENVIAR PEDIDO no teste)
-  await preencher('#oc', p.os, 'ordem de compra')
+  await preencher('#oc', p.oc, 'ordem de compra')
   await foto(modoEnvio ? 'P6 Tela de finalizar' : 'P6 Tela do carrinho (sem finalizar)')
   if (modoEnvio) {
     // confere que no carrinho só está o par deste pedido antes de enviar
     const qtdTotal = lotes.reduce((a, l) => a + l.qtd, 0)
     if (qFim !== qtdTotal) { const ok = await esvaziarCarrinho('quantidade diferente'); pusNoCarrinho = !ok; throw new Error(`Carrinho com ${qFim} e o pedido pede ${qtdTotal}. Não enviei${ok ? ' (carrinho esvaziado)' : ''}.`) }
     const oc = await page.locator('#oc').inputValue().catch(() => '')
-    if (String(oc).trim() !== String(p.os)) throw new Error(`Ordem de compra na tela (${oc}) diferente da OS ${p.os}. Não enviei.`)
+    if (String(oc).trim() !== String(p.oc)) throw new Error(`Ordem de compra na tela (${oc}) diferente de ${p.oc}. Não enviei.`)
     const texto = await enviarPedido()
     const doTexto = (texto.match(/ID do pedido\s*:?\s*(\d{5,})/i) || texto.match(/pedido[^0-9]{0,40}(\d{5,})/i) || [])[1] || null
-    const daConsulta = await consultarPorOC(p.os)
+    const daConsulta = await consultarPorOC(p.oc)
     const numero = daConsulta || doTexto
     pusNoCarrinho = false
     const relatorio = { passos: [...passos], rede: [...rede], textoEnvio: texto.slice(0, 1500) }
@@ -514,7 +514,7 @@ async function fazer(p, R) {
 
   // antes de tudo: se já existe pedido na Braslab com esta ordem de compra, não faz outro
   await entrar()
-  const existente = await consultarPorOC(p.os)
+  const existente = await consultarPorOC(p.oc)
   if (existente) {
     if (modoEnvio) return { situacao: 'ENVIADO', pedido: existente, jaExistia: true, relatorio: { passos: [...passos], aviso: 'já existia pedido na Braslab com esta ordem de compra; não foi feito outro' } }
     anota('ATENÇÃO: já existe pedido na Braslab com esta OS — no modo ENVIAR o robô não faria outro')
@@ -542,7 +542,7 @@ async function fazer(p, R) {
   // 1. Pedido
   await aba('Pedido')
   await preencher('#autorizou', (p.aprovado_por || 'IDEALIZE').slice(0, 30), 'solicitante')
-  await preencher('#oc', p.os, 'ordem de compra')
+  await preencher('#oc', p.oc, 'ordem de compra')
   await foto('1 Pedido')
 
   // 2. Receita
@@ -635,7 +635,7 @@ async function fazer(p, R) {
   // ---- modo ENVIAR ----
   const texto = await enviarPedido()
   const doTexto = (texto.match(/pedido[^0-9]{0,40}(\d{5,})/i) || [])[1] || null
-  const daConsulta = await consultarPorOC(p.os)
+  const daConsulta = await consultarPorOC(p.oc)
   const numero = daConsulta || doTexto
   const relatorio = { passos: [...passos], rede: [...rede], textoEnvio: texto.slice(0, 1500) }
   if (!numero) throw Object.assign(new Error('Cliquei em ENVIAR PEDIDO mas não achei o número. CONFIRA NO PORTAL antes de colocar na fila de novo.'), { relatorio })
@@ -929,6 +929,9 @@ async function principal(token) {
     if (!r || !r.length) continue
     const p = r[0]
     try {
+      // ordem de compra: OS sozinha, ou OS-óculos quando a mesma OS tem mais de um pedido (6183-1, 6183-2)
+      const irmaos = await adm(`pedidos_lente?select=id&os_card_id=eq.${encodeURIComponent(p.os_card_id || '')}&status=neq.CANCELADO`).catch(() => [])
+      p.oc = (irmaos || []).length > 1 ? `${p.os}-${p.oculos || 1}` : String(p.os)
       const out = await fazer(p, R)
       const agora = new Date().toISOString()
       const corpo = { robo_situacao: out.situacao, robo_mensagem: JSON.stringify(out.relatorio).slice(0, 60000), robo_print: JSON.stringify(prints), robo_em: agora }
