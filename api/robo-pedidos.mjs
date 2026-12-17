@@ -274,7 +274,7 @@ async function fazerProntaTeste(p, R, regra) {
   }
   await abrirProntas()
   await foto('P1 Lentes prontas')
-  const busca = page.locator('#TermoPesquisa, input[type=search], input[placeholder*="esquis" i]').first()
+  const busca = page.locator('input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
   const termo = multifocal ? 'MULTI' : regra.produto
   if (await busca.count()) { await busca.fill(termo).catch(() => {}); await busca.press('Enter').catch(() => {}); await page.waitForTimeout(4000); anota('buscou: ' + termo) }
   else anota('campo de busca não encontrado na tela de prontas')
