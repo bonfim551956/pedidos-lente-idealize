@@ -705,6 +705,79 @@ async function prepararProntas(tipo, grade) {
   anota('tela de prontas: ' + r)
   await page.waitForTimeout(3000); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
 }
+// código da grade da Braslab para a C.O. A.R. 1.56: A156+025-050 (esf +0,25 cil -0,50); id do campo troca + por __ e - por _
+function chaveGrade(prefixo, esf, cil) {
+  const p = (v) => (Number(v) < 0 ? '-' : '+') + String(Math.round(Math.abs(Number(v)) * 100)).padStart(3, '0')
+  const nome = prefixo + p(esf) + p(cil)
+  return { nome, id: nome.replace(/\+/g, '__').replace(/-/g, '_') }
+}
+// pedido de estoque pela grade das Lentes prontas: itens = [{esf, cil, lentes}]; enviar=false para no carrinho, mostra e esvazia
+async function gradeEstoque(produto, itens, enviar) {
+  passos.length = 0; prints.length = 0; pusNoCarrinho = false
+  await entrar()
+  await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' })
+  await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+  const qIni = await qtdCarrinho()
+  anota('carrinho antes: ' + qIni)
+  if (qIni) { pusNoCarrinho = true; if (!(await esvaziarCarrinho('antes do estoque'))) throw new Error('Carrinho da Braslab com itens e não consegui esvaziar.'); await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' }) }
+  const menu = page.locator('a', { hasText: /^\s*Lentes\s*prontas/i }).first()
+  await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForTimeout(4000)
+  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
+  await prepararProntas('VISÃO SIMPLES', true)
+  const busca = page.locator('#consultaItem').first()
+  if (await busca.count()) { await busca.fill(produto).catch(() => {}); await busca.press('Enter').catch(() => {}); await page.waitForTimeout(4000) }
+  const alvo = norm(produto)
+  const abriu = await page.evaluate((alvo) => { const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim(); const el = [...document.querySelectorAll('a,button,div,h5,h6,span,p')].filter((e) => e.offsetParent && n(e.textContent) === alvo)[0]; if (!el) return 'não achei'; (el.closest('a,button,[onclick],.card') || el).click(); return 'ok' }, alvo).catch((x) => 'erro ' + x.message)
+  anota('abrir ' + alvo + ': ' + abriu)
+  if (abriu !== 'ok') throw new Error('Lente de estoque não encontrada: ' + produto)
+  await page.waitForTimeout(5000); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+  const prefixo = await page.evaluate(() => { const i = document.querySelector('input[data-codigo-prod]'); return i ? i.getAttribute('data-codigo-prod').replace(/[+-]\d{3}[+-]\d{3}$/, '') : null }).catch(() => null)
+  anota('prefixo da grade: ' + prefixo)
+  if (!prefixo) throw new Error('A grade da lente não carregou.')
+  // preenche cada grau (quantidade em pares: 1 lente = 0,50)
+  const res = await page.evaluate(({ itens, prefixo }) => {
+    const p = (v) => (Number(v) < 0 ? '-' : '+') + String(Math.round(Math.abs(Number(v)) * 100)).padStart(3, '0')
+    return itens.map((it) => {
+      const nome = prefixo + p(it.esf) + p(it.cil), id = nome.replace(/\+/g, '__').replace(/-/g, '_')
+      const el = document.getElementById(id)
+      if (!el) return { ...it, ok: false, motivo: 'grau não existe na grade (' + nome + ')' }
+      const v = (it.lentes / 2).toFixed(2).replace('.', ',')
+      el.value = v
+      try { if (window.validaFatorInputGradeMapa) window.validaFatorInputGradeMapa(el, '0.5') } catch (e) {}
+      try { if (window.atualizaQtd) window.atualizaQtd(el.value, el.id) } catch (e) {}
+      el.dispatchEvent(new Event('change', { bubbles: true }))
+      return { ...it, ok: true, nome, valor: el.value, estoqueBraslab: el.getAttribute('data-stock') }
+    })
+  }, { itens, prefixo })
+  anota('grade preenchida: ' + res.map((r) => `${r.esf}/${r.cil}=${r.ok ? r.valor + ' PR' : r.motivo}${r.estoqueBraslab ? ' (disp. ' + r.estoqueBraslab + ')' : ''}`).join(' · '))
+  await page.waitForTimeout(1500)
+  anota('valores na tela: ' + (await txt(4000)).match(/Valores dos Itens.{0,160}/)?.[0])
+  await foto('G1 Grade preenchida')
+  // botão de pôr no carrinho
+  const botoes = await page.evaluate(() => [...document.querySelectorAll('button,a,[onclick]')].filter((e) => e.offsetParent).map((e) => ((e.innerText || '').trim() || e.title || e.id || e.className || '').toString().replace(/\s+/g, ' ').slice(0, 40) + '{' + (e.getAttribute('onclick') || '').slice(0, 60) + '}').filter((t) => /carrinho|adicion|cart|incluir/i.test(t))).catch(() => [])
+  anota('botões de carrinho: ' + botoes.join(' | '))
+  const add = await page.evaluate(() => { const els = [...document.querySelectorAll('button,a,[onclick]')].filter((e) => e.offsetParent); const el = els.find((e) => /adicionar.*carrinho|addcarrinho|adicionaCarrinho|incluirCarrinho/i.test((e.getAttribute('onclick') || '') + ' ' + (e.title || '') + ' ' + (e.innerText || '') + ' ' + (e.id || ''))) || els.find((e) => /carrinho/i.test((e.getAttribute('onclick') || '') + (e.id || '')) && !/visualizar|finaliz/i.test((e.innerText || '') + (e.getAttribute('onclick') || ''))); if (!el) return 'não achei'; el.click(); return 'cliquei ' + ((el.innerText || '').trim() || el.id || el.getAttribute('onclick')).slice(0, 60) }).catch((x) => 'erro ' + x.message)
+  anota('adicionar: ' + add)
+  if (/não achei|erro/.test(add)) throw new Error('Botão de adicionar a grade ao carrinho não encontrado.')
+  pusNoCarrinho = true
+  await page.waitForTimeout(4000)
+  const aviso = await page.evaluate(() => { const m = document.querySelector('.swal2-popup, .swal-modal, .sweet-alert'); return m && m.offsetParent !== null ? m.innerText.replace(/\s+/g, ' ').slice(0, 200) : '' }).catch(() => '')
+  anota('aviso: ' + aviso)
+  await page.locator('.swal2-cancel, .swal2-deny, button:has-text("Continuar Comprando")').first().click({ timeout: 3000 }).catch(() => {})
+  await page.waitForTimeout(2000)
+  const qtd = await qtdCarrinho(), esperado = res.filter((r) => r.ok).reduce((a, r) => a + r.lentes / 2, 0)
+  anota(`carrinho: ${qtd} pares (esperado ${esperado})`)
+  await abrirFinalizar()
+  const itF = await itensFinalizar()
+  anota('tela de finalizar: ' + itF.linhas.join(' | '))
+  await foto('G2 Tela de finalizar')
+  if (!enviar) {
+    const ok = await esvaziarCarrinho('fim do teste de estoque'); pusNoCarrinho = !ok
+    await foto('G3 Carrinho esvaziado')
+    return { situacao: 'SIMULADO', itens: res, carrinho: qtd, esperado, esvaziado: ok }
+  }
+  return { situacao: 'PRONTO_PARA_ENVIAR', itens: res, carrinho: qtd, esperado }
+}
 async function explorarEstoque(te) {
   passos.length = 0; prints.length = 0
   const limpo = (h) => h.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/<img[^>]*>/g, '<img/>').replace(/\s+/g, ' ')
@@ -756,7 +829,13 @@ async function principal(token) {
     modoEnvio = false
     await abrir()
     let out
-    try { out = await explorarEstoque(te) } catch (e) { out = { erro: String(e.message).slice(0, 300) } }
+    try {
+      if (te.modo === 'carrinho') { liberaCarrinho = true; out = await gradeEstoque(te.produto || 'C.O. A.R. 1.56', te.itens || [], false) }
+      else out = await explorarEstoque(te)
+    } catch (e) {
+      out = { erro: String(e.message).slice(0, 300) }
+      if (pusNoCarrinho) { const ok = await esvaziarCarrinho('depois do erro').catch(() => false); out.carrinho = ok ? 'esvaziado' : 'NÃO ESVAZIOU' }
+    } finally { liberaCarrinho = false }
     await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify([{ chave: 'teste_estoque_resultado', valor: { em: new Date().toISOString(), ...out, passos: [...passos], prints } }]) })
     return { status: 200, corpo: { teste_estoque: 'feito' } }
