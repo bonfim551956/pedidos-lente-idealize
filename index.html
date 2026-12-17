@@ -105,6 +105,7 @@ dialog::backdrop{background:rgba(15,15,15,.5)}
   <div><div class="marca">SISTEMA ADM · PEDIDOS DE LENTE</div><div class="sub" id="quem"></div></div>
   <nav class="abas" aria-label="Seções">
     <button type="button" data-aba="pedidos" aria-current="true">PEDIDOS</button>
+    <button type="button" data-aba="estoque" aria-current="false">ESTOQUE</button>
     <button type="button" data-aba="equiv" aria-current="false">CADASTROS</button>
   </nav>
   <button class="btn min" type="button" id="sair" style="background:transparent;color:#FAFAFA;border-color:#4B5563">SAIR</button>
@@ -121,6 +122,35 @@ dialog::backdrop{background:rgba(15,15,15,.5)}
     <div id="lista" style="display:flex;flex-direction:column;gap:8px"></div>
   </aside>
   <main class="det" id="detalhe"><div class="card vazio">SELECIONE UM PEDIDO NA FILA.</div></main>
+</div>
+
+<div id="abaEstoque" class="wrap hide">
+  <main class="det">
+    <section class="card">
+      <h2 style="font-size:20px">PEDIDO DE ESTOQUE · REGRAS</h2>
+      <p class="muted" style="margin:0">O ROBÔ LÊ O SALDO DO ESTOQUE DO SISTEMA ADM (SÓ LEITURA) E PEDE NA BRASLAB O QUE ESTÁ ABAIXO DO MÍNIMO, ATÉ O MÁXIMO, DESCONTANDO O QUE JÁ FOI PEDIDO E NÃO CHEGOU.</p>
+      <div class="grid3">
+        <div class="fld"><label for="esLente">LENTE</label><input id="esLente"></div>
+        <div class="fld"><label for="esCod">CÓDIGO BRASLAB</label><input id="esCod" inputmode="numeric"></div>
+        <div class="fld"><label for="esMin">MÍNIMO (LENTES)</label><input id="esMin" inputmode="numeric"></div>
+        <div class="fld"><label for="esMax">REPÕE ATÉ (LENTES)</label><input id="esMax" inputmode="numeric"></div>
+        <div class="fld"><label for="esHora">HORÁRIO (SEG A SÁB)</label><input id="esHora" placeholder="20:00"></div>
+        <div class="fld"><label for="esAtraso">ATRASADO APÓS (HORAS, SEM DOMINGO)</label><input id="esAtraso" inputmode="numeric"></div>
+        <div class="fld"><label for="esModo">PEDIDO AUTOMÁTICO</label><select id="esModo"><option value="DESLIGADO">DESLIGADO</option><option value="TESTE">TESTE (NÃO ENVIA)</option><option value="ENVIAR">ENVIAR DE VERDADE</option></select></div>
+      </div>
+      <div><button type="button" class="btn pri" id="esSalvar">SALVAR REGRAS DO ESTOQUE</button></div>
+      <div class="grid3" id="esKpis"></div>
+    </section>
+    <section class="card">
+      <h2 style="font-size:18px">PEDIDOS DE ESTOQUE FEITOS</h2>
+      <div class="ovf"><table class="eq"><thead><tr><th>DATA</th><th>Nº BRASLAB</th><th>GRAUS</th><th>LENTES</th><th>PARES</th><th>CHEGOU</th><th>SITUAÇÃO</th></tr></thead><tbody id="esPedidos"></tbody></table></div>
+    </section>
+    <section class="card">
+      <div class="rodape"><h2 style="font-size:18px">POR GRAU · SAÍDAS, ENTRADAS E PENDÊNCIAS</h2><label class="muted" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="esSoAlerta" checked> SÓ O QUE PRECISA DE ATENÇÃO</label></div>
+      <p class="muted" style="margin:0">SALDO DO SISTEMA ADM · SAÍDAS = LENTES USADAS NO SERVIÇO · ENTRADAS = LANÇADAS PELA ADM (CONTANDO DE HOJE)</p>
+      <div class="ovf"><table class="eq"><thead><tr><th>ESF</th><th>CIL</th><th>SALDO</th><th>SAÍDAS HOJE</th><th>ENTRADAS HOJE</th><th>PEDIDO E NÃO CHEGOU</th><th>VAI PEDIR</th><th>SITUAÇÃO</th></tr></thead><tbody id="esGraus"></tbody></table></div>
+    </section>
+  </main>
 </div>
 
 <div id="abaEquiv" class="wrap hide">
@@ -270,15 +300,17 @@ function iniciar(){
   document.querySelectorAll('nav.abas button').forEach(b=>b.onclick=()=>abrirAba(b.dataset.aba));
   if(!APROVA.includes(U.r))$('nav.abas').classList.add('hide');
   $('#recarregar').onclick=()=>carregar(true);$('#busca').oninput=desenharLista;
+  $('#esSalvar').onclick=salvarEstoque;$('#esSoAlerta').onchange=desenharEstoque;
   api('armacao_modelos?select=modelo,imagem').then(l=>{(l||[]).forEach(x=>IMG[x.modelo]=x.imagem);if(RASC)desenharDetalhe();if(!$('#abaEquiv').classList.contains('hide'))desenharImgs();}).catch(()=>{});
   if(APROVA.includes(U.r))api('robo_regras?select=chave,valor').then(l=>{(l||[]).forEach(x=>REGRAS[x.chave]=x.valor);if(RASC)desenharDetalhe();}).catch(()=>{});
   carregar();setInterval(()=>{if(!RASC)carregar();},60000);
 }
 function abrirAba(a){
-  if(a==='equiv'&&!APROVA.includes(U.r))a='pedidos';
+  if((a==='equiv'||a==='estoque')&&!APROVA.includes(U.r))a='pedidos';
   document.querySelectorAll('nav.abas button').forEach(b=>b.setAttribute('aria-current',String(b.dataset.aba===a)));
-  $('#abaPedidos').classList.toggle('hide',a!=='pedidos');$('#abaEquiv').classList.toggle('hide',a!=='equiv');
+  $('#abaPedidos').classList.toggle('hide',a!=='pedidos');$('#abaEquiv').classList.toggle('hide',a!=='equiv');$('#abaEstoque').classList.toggle('hide',a!=='estoque');
   if(a==='equiv')carregarEq();
+  if(a==='estoque')carregarEstoque();
 }
 
 // ── FILA ──────────────────────────────────────────────────────────────────
@@ -578,6 +610,47 @@ function desenharRl(){
   document.querySelectorAll('#rlLinhas [data-k="tipo"]').forEach(sel=>sel.onchange=()=>{const inp=sel.closest('tr').querySelector('[data-k="produto"]');inp.setAttribute('list',dlId(sel.value));catalogo(sel.value);});
   document.querySelectorAll('#rlLinhas [data-rm]').forEach(b=>b.onclick=()=>{RL=lerRl();RL.splice(Number(b.dataset.rm),1);desenharRl();});
   $('#rlSalvar').onclick=()=>gravarRegra('regras_lente',lerRl(),'REGRAS DE LENTE SALVAS');
+}
+// ── ESTOQUE ───────────────────────────────────────────────────────────────
+let ES={reg:{},saldo:[],ped:[],mov:[]};
+const gK=(e,c)=>Number(e).toFixed(2)+'|'+Number(c).toFixed(2);
+// horas passadas desde a data, sem contar domingo
+function horasUteis(desde){let h=0;const fim=Date.now();let t=new Date(desde).getTime();while(t<fim){const d=new Date(t);const passo=Math.min(3600000,fim-t);if(d.getDay()!==0)h+=passo/3600000;t+=passo;}return h;}
+function pendentesPorGrau(){const m={};ES.ped.filter(p=>['AGUARDANDO','PARCIAL','ATRASADO'].includes(p.situacao)).forEach(p=>(p.itens||[]).forEach(i=>{const f=Math.max(0,(i.lentes||0)-(i.chegou||0));if(!f)return;const k=gK(i.esf,i.cil);m[k]=m[k]||{lentes:0,desde:p.criado_em};m[k].lentes+=f;if(p.criado_em<m[k].desde)m[k].desde=p.criado_em;}));return m;}
+async function carregarEstoque(){
+  try{
+    const hoje=new Date();hoje.setHours(0,0,0,0);
+    const [reg,saldo,ped,mov]=await Promise.all([api('robo_regras?select=valor&chave=eq.estoque'),api('estoque_'+UNIDADE+'?select=esf,cil,qty&order=esf.asc,cil.desc'),
+      api('estoque_pedidos?select=id,criado_em,braslab_pedido,situacao,itens,mensagem&unidade=eq.'+UNIDADE+'&order=criado_em.desc&limit=40'),
+      api('estoque_mov?select=esf,cil,delta,em&unidade=eq.'+UNIDADE+'&em=gte.'+hoje.toISOString()+'&limit=2000')]);
+    ES={reg:(reg&&reg[0]&&reg[0].valor)||{},saldo:saldo||[],ped:ped||[],mov:mov||[]};
+  }catch(e){toast('NÃO FOI POSSÍVEL CARREGAR O ESTOQUE.');return;}
+  const R=ES.reg;$('#esLente').value=R.lente||'';$('#esCod').value=R.codigo||'';$('#esMin').value=R.min??'';$('#esMax').value=R.max??'';$('#esHora').value=R.hora||'';$('#esAtraso').value=R.atraso_horas??'';$('#esModo').value=R.modo||'DESLIGADO';
+  desenharEstoque();
+}
+function desenharEstoque(){
+  const R=ES.reg,min=Number(R.min||0),max=Number(R.max||0),atr=Number(R.atraso_horas||48),pend=pendentesPorGrau();
+  const mv={};ES.mov.forEach(m=>{const k=gK(m.esf,m.cil);mv[k]=mv[k]||{s:0,e:0};if(m.delta<0)mv[k].s+=-m.delta;else mv[k].e+=m.delta;});
+  const linhas=ES.saldo.map(x=>{const k=gK(x.esf,x.cil),p=pend[k],pl=p?p.lentes:0,atrasado=p&&horasUteis(p.desde)>atr;
+    const vai=x.qty<min?Math.max(0,max-x.qty-pl):0;const st=atrasado?'ATRASADO':vai>0?'REPOR':x.qty<min&&pl?'PEDIDO':'OK';
+    return {...x,k,pl,desde:p&&p.desde,vai,st,s:(mv[k]||{}).s||0,e:(mv[k]||{}).e||0};});
+  const abaixo=linhas.filter(l=>l.qty<min).length,pendL=linhas.reduce((a,l)=>a+l.pl,0),atrN=linhas.filter(l=>l.st==='ATRASADO').length,vaiL=linhas.reduce((a,l)=>a+l.vai,0);
+  const kpi=(t,v,c)=>`<div style="background:#FFF;border:1px solid #E5E7EB;border-radius:8px;padding:12px"><div class="muted">${t}</div><strong style="font-size:24px;${c?'color:'+c:''}">${v}</strong></div>`;
+  $('#esKpis').innerHTML=kpi('GRAUS ABAIXO DO MÍNIMO',abaixo)+kpi('LENTES PEDIDAS E NÃO CHEGARAM',pendL)+kpi('GRAUS ATRASADOS',atrN,atrN?'#B91C1C':'')+kpi('VAI PEDIR NO PRÓXIMO PEDIDO',vaiL+' LENTES ('+String(vaiL/2).replace('.',',')+' PARES)');
+  const fg=v=>(Number(v)>0?'+':'')+Number(v).toFixed(2).replace('.',',');
+  const cor={OK:'background:#E0F7F6;color:#0D7A75',REPOR:'background:#FEF3C7;color:#92400E',PEDIDO:'background:#EFF6FF;color:#1E3A8A',ATRASADO:'background:#FEF2F2;color:#B91C1C'};
+  const so=$('#esSoAlerta').checked,ver=linhas.filter(l=>!so||l.st!=='OK'||l.s||l.e);
+  $('#esGraus').innerHTML=ver.length?ver.map(l=>`<tr><td>${fg(l.esf)}</td><td>${fg(l.cil)}</td><td>${l.qty}</td><td>${l.s||''}</td><td>${l.e||''}</td><td>${l.pl?l.pl+' (DESDE '+new Date(l.desde).toLocaleDateString('pt-BR')+')':''}</td><td>${l.vai?l.vai+' ('+String(l.vai/2).replace('.',',')+' PAR'+(l.vai>2?'ES':'')+')':''}</td><td><span style="font-weight:700;font-size:12px;padding:4px 8px;border-radius:999px;${cor[l.st]}">${l.st}</span></td></tr>`).join(''):'<tr><td colspan="8" class="muted">NADA PRECISANDO DE ATENÇÃO.</td></tr>';
+  const stP=p=>{const t=(p.itens||[]).reduce((a,i)=>a+(i.lentes||0),0),c=(p.itens||[]).reduce((a,i)=>a+Math.min(i.lentes||0,i.chegou||0),0);
+    let s=p.situacao;if(['AGUARDANDO','PARCIAL'].includes(s)&&horasUteis(p.criado_em)>atr)s='ATRASADO';return {t,c,s};};
+  $('#esPedidos').innerHTML=ES.ped.length?ES.ped.map(p=>{const x=stP(p);return `<tr><td>${new Date(p.criado_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td>${esc(p.braslab_pedido||'—')}</td><td>${(p.itens||[]).length}</td><td>${x.t}</td><td>${String(x.t/2).replace('.',',')}</td><td>${x.c} DE ${x.t}</td><td title="${esc(p.mensagem||'')}">${esc(x.s)}</td></tr>`;}).join(''):'<tr><td colspan="7" class="muted">NENHUM PEDIDO DE ESTOQUE AINDA.</td></tr>';
+}
+async function salvarEstoque(){
+  const n=v=>{const x=Number(String(v).replace(',','.'));return Number.isFinite(x)?x:null;};
+  const v={...ES.reg,unidade:UNIDADE,lente:up($('#esLente').value),codigo:$('#esCod').value.trim(),min:n($('#esMin').value),max:n($('#esMax').value),hora:$('#esHora').value.trim()||'20:00',atraso_horas:n($('#esAtraso').value)||48,modo:$('#esModo').value};
+  if(!v.min||!v.max||v.max<v.min){toast('CONFIRA O MÍNIMO E O MÁXIMO.');return;}
+  if(v.modo==='ENVIAR'&&ES.reg.modo!=='ENVIAR'&&!confirm('LIGAR O PEDIDO DE ESTOQUE DE VERDADE? O ROBÔ VAI ENVIAR O PEDIDO NA BRASLAB NO HORÁRIO.'))return;
+  await gravarRegra('estoque',v,'REGRAS DO ESTOQUE SALVAS');ES.reg=v;desenharEstoque();
 }
 async function gravarRegra(chave,valor,msg){
   if(!APROVA.includes(U.r)){toast('SÓ DIRETOR ALTERA AS REGRAS.');return;}
