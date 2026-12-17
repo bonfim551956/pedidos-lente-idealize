@@ -458,6 +458,16 @@ async function enviarPedido() {
   }
   await page.waitForTimeout(3000)
   await foto('9 Depois de enviar')
+  // a Braslab recusa com uma janela "Erros de validações" (ex.: adição fora da faixa do produto) — nada é gravado
+  const recusa = await page.evaluate(() => {
+    const t = (document.body.innerText || '').replace(/\s+/g, ' ')
+    const m = t.match(/Erros? de valida[çc][õo]es:?\s*(.{0,400}?)(?:\s+OK\b|$)/i)
+    return m ? m[1].trim() : ''
+  }).catch(() => '')
+  if (recusa) {
+    anota('Braslab recusou: ' + recusa)
+    throw Object.assign(new Error('A BRASLAB RECUSOU O PEDIDO (nada foi enviado): ' + recusa), { recusado: true })
+  }
   const corpo = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 600)
   return textos.join(' || ') + ' || ' + corpo
 }
