@@ -684,6 +684,47 @@ async function testarPrecos(p, produtos, zerar = true) {
   return { itens }
 }
 
+async function explorarEstoque(te) {
+  passos.length = 0; prints.length = 0
+  const limpo = (h) => h.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/<img[^>]*>/g, '<img/>').replace(/\s+/g, ' ')
+  await entrar()
+  await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' })
+  await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+  anota('carrinho: ' + await qtdCarrinho())
+  const menu = page.locator('a', { hasText: /^\s*Lentes\s*prontas/i }).first()
+  await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForTimeout(4000)
+  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
+  // 1) IMPORTAR ARQUIVOS: abre e mostra o que pede (não envia arquivo)
+  const imp = page.getByText(/IMPORTAR ARQUIVOS/i).first()
+  if (await imp.count()) { await imp.click().catch(() => {}); await page.waitForTimeout(3000) }
+  const modal = await page.evaluate(() => { const m = [...document.querySelectorAll('.modal, [role=dialog], .swal2-popup')].find((e) => e.offsetParent); return m ? m.outerHTML : '' }).catch(() => '')
+  anota('IMPORTAR ARQUIVOS (html): ' + limpo(modal).slice(0, 5000))
+  const imgs = await page.evaluate(() => [...document.querySelectorAll('.modal img, [role=dialog] img')].filter((e) => e.offsetParent).map((e) => e.src).slice(0, 5)).catch(() => [])
+  anota('imagens do modal: ' + imgs.join(' | '))
+  await foto('E1 Importar arquivos')
+  await page.keyboard.press('Escape').catch(() => {}); await page.waitForTimeout(1000)
+  await page.locator('.modal.show .close, .modal.show [data-dismiss=modal], .modal.show button:has-text("Fechar")').first().click({ timeout: 2000 }).catch(() => {})
+  await page.waitForTimeout(1000)
+  // 2) PEDIDO EM GRADE: liga a chave, busca a lente e abre
+  const grade = await page.evaluate(() => { const l = [...document.querySelectorAll('label,span,p,div')].find((e) => e.childElementCount === 0 && /PEDIDO EM GRADE/i.test(e.textContent)); if (!l) return 'não achei'; const box = l.closest('div'); const i = (l.htmlFor && document.getElementById(l.htmlFor)) || (box && box.parentElement && box.parentElement.querySelector('input[type=checkbox]')); if (!i) return 'sem checkbox'; if (!i.checked) i.click(); return 'ligado ' + (i.id || i.name) }).catch((x) => 'erro ' + x.message)
+  anota('pedido em grade: ' + grade)
+  await page.waitForTimeout(2500)
+  const busca = page.locator('input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
+  if (await busca.count()) { await busca.fill(te.produto || 'C.O. A.R. 1.56').catch(() => {}); await busca.press('Enter').catch(() => {}); await page.waitForTimeout(4000) }
+  const alvo = norm(te.produto || 'C.O. A.R. 1.56')
+  const abriu = await page.evaluate((alvo) => { const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim(); const el = [...document.querySelectorAll('a,button,div,h5,h6,span,p')].filter((e) => e.offsetParent && n(e.textContent) === alvo)[0]; if (!el) return 'não achei'; (el.closest('a,button,[onclick],.card') || el).click(); return 'ok' }, alvo).catch((x) => 'erro ' + x.message)
+  anota('abrir ' + alvo + ': ' + abriu)
+  await page.waitForTimeout(5000); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+  anota('tela: ' + new URL(page.url()).pathname + ' · ' + (await txt(1500)))
+  const inv = await page.evaluate(() => [...document.querySelectorAll('input,select,textarea')].filter((e) => e.offsetParent).map((e) => `${e.tagName}:${e.type}#${e.id}[${e.name}]=${String(e.value).slice(0, 15)}`).slice(0, 60)).catch(() => [])
+  anota('campos (' + inv.length + '): ' + inv.join(' | '))
+  const tab = await page.evaluate(() => { const t = [...document.querySelectorAll('table')].filter((e) => e.offsetParent).sort((a, b) => b.querySelectorAll('input').length - a.querySelectorAll('input').length)[0]; return t ? t.outerHTML : '' }).catch(() => '')
+  anota('maior tabela (html): ' + limpo(tab).slice(0, 4000))
+  await foto('E2 Pedido em grade')
+  await page.mouse.wheel(0, 600).catch(() => {}); await page.waitForTimeout(800); await foto('E3 Pedido em grade (rolado)')
+  return { ok: true }
+}
+
 // ---------- principal ----------
 async function principal(token) {
   const ok = await adm('rpc/robo_lente_token_ok', { method: 'POST', body: JSON.stringify({ p: token || '' }) })
@@ -691,6 +732,18 @@ async function principal(token) {
   const regras = await adm('robo_regras?select=chave,valor')
   const R = {}; (regras || []).forEach((x) => { R[x.chave] = x.valor })
   modoEnvio = String(R.robo_modo || 'TESTE').toUpperCase() === 'ENVIAR'
+  // exploração da tela de estoque na Braslab (pedido em grade / importar arquivos): só olha, não põe no carrinho
+  if (R.teste_estoque && R.teste_estoque.modo) {
+    const te = R.teste_estoque
+    await adm('robo_regras?chave=eq.teste_estoque', { method: 'PATCH', body: JSON.stringify({ valor: {} }) })
+    modoEnvio = false
+    await abrir()
+    let out
+    try { out = await explorarEstoque(te) } catch (e) { out = { erro: String(e.message).slice(0, 300) } }
+    await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ chave: 'teste_estoque_resultado', valor: { em: new Date().toISOString(), ...out, passos: [...passos], prints } }]) })
+    return { status: 200, corpo: { teste_estoque: 'feito' } }
+  }
   // teste de preço (Cadastros/Claude liga em robo_regras.teste_preco = {os, produtos}): só lê valores, não envia nada
   if (R.teste_preco && R.teste_preco.os) {
     const tp = R.teste_preco
