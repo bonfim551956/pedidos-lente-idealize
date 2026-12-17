@@ -670,7 +670,7 @@ async function principal(token) {
   // teste de preço (Cadastros/Claude liga em robo_regras.teste_preco = {os, produtos}): só lê valores, não envia nada
   if (R.teste_preco && R.teste_preco.os) {
     const tp = R.teste_preco
-    await adm('robo_regras?chave=eq.teste_preco', { method: 'PATCH', body: JSON.stringify({ valor: null }) })
+    await adm('robo_regras?chave=eq.teste_preco', { method: 'PATCH', body: JSON.stringify({ valor: {} }) })
     const ped = (await adm(`pedidos_lente?select=*&os=eq.${encodeURIComponent(tp.os)}&limit=1`))[0]
     if (!ped) return { status: 200, corpo: { teste_preco: 'OS não encontrada' } }
     modoEnvio = false
