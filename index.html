@@ -324,7 +324,7 @@ function desenharDetalhe(){
   const p=RASC,ed=editavel(),des=ed?'':'disabled',el=editaLente(),desL=el?'':'disabled';
   const st=p.status;
   const et=[['VENDA NO PDV',1],['CONFERÊNCIA ADM',st==='A_CONFERIR'||st==='DEVOLVIDO'?0:1],['APROVAÇÃO',st==='AGUARDANDO_APROVACAO'?0:(['APROVADO','ENVIADO'].includes(st)?1:-1)],['ROBÔ ENVIA À BRASLAB',st==='ENVIADO'?1:(st==='APROVADO'?0:-1)]];
-  const campos=['esf','esf_perto','cil','eixo','ad','dnp','alt'],rot={esf:'ESF. LONGE',esf_perto:'ESF. PERTO',cil:'CIL.',eixo:'EIXO',ad:'ADIÇÃO',dnp:'DNP',alt:'ALTURA'};
+  const campos=['esf','cil','eixo','ad','esf_perto','dnp','alt'],rot={esf:'ESF. LONGE',esf_perto:'ESF. PERTO',cil:'CIL.',eixo:'EIXO',ad:'ADIÇÃO',dnp:'DNP',alt:'ALTURA'};
   const fmtC=(k,v)=>v==null||v===''?'':(['esf','esf_perto','cil','ad'].includes(k)?sinal(v):String(v).replace('.',','));
   const linhaRx=o=>`<tr><td style="font-weight:700;text-align:left;padding-left:8px">${o}</td>${campos.map(k=>{const v=rx(o)[k],pv=rxPdv(o)[k];const dif=(v??null)!==(pv??null);
     return `<td><input ${des} aria-label="${o} ${rot[k]}" data-o="${o}" data-k="${k}" value="${esc(fmtC(k,v))}" class="${dif?'dif':''}" title="${dif?'NO PDV: '+esc(fmtC(k,pv)||'VAZIO'):''}"></td>`;}).join('')}</tr>`;
@@ -415,7 +415,7 @@ function blocoBraslab(p){
   const r=o=>(p.receita||[]).find(x=>x.olho===o)||{};
   const sg=v=>v==null||v===''?'':(Number(v)>0?'+':'')+Number(v).toFixed(2);
   const linhas=[['sec','1. PEDIDO'],['ORDEM DE COMPRA',p.os],['sec','2. RECEITA'],['TIPO DE PRODUTO',p.braslab_tipo],['PRODUTO (OD E OE)',p.braslab_produto]];if((p.pdv||{}).visao_simples_para)linhas.push(['VISÃO SIMPLES PARA',p.pdv.visao_simples_para]);
-  ['OD','OE'].forEach(o=>{const x=r(o);linhas.push([o+' ESFÉRICO LONGE',sg(x.esf)],[o+' ESFÉRICO PERTO',sg(x.esf_perto)],[o+' CILÍNDRICO',sg(x.cil)],[o+' EIXO',x.eixo??''],[o+' ADIÇÃO',sg(x.ad)],[o+' DNP',x.dnp??''],[o+' ALTURA',x.alt??'']);});
+  ['OD','OE'].forEach(o=>{const x=r(o);linhas.push([o+' ESFÉRICO LONGE',sg(x.esf)],[o+' CILÍNDRICO',sg(x.cil)],[o+' EIXO',x.eixo??''],[o+' ADIÇÃO',sg(x.ad)],[o+' ESFÉRICO PERTO',sg(x.esf_perto)],[o+' DNP',x.dnp??''],[o+' ALTURA',x.alt??'']);});
   const sv=servicoSugerido(p);
   linhas.push(['sec','3. SERVIÇOS'],['SERVIÇO',sv||'NENHUM'],['sec','4. ARMAÇÃO'],['MODELO',p.arm_modelo],['TIPO DE ARMAÇÃO',p.arm_tipo],['MHA',p.arm_mha],['MVA',p.arm_mva],['PONTE',p.arm_ponte],['DMA',p.arm_dma],['DIÂMETRO',p.arm_diametro??''],['SITUAÇÃO DO ARO',p.arm_situacao],['sec','7. OBS.'],['OBSERVAÇÃO',p.observacao||'']);
   return `<table class="resumo">${linhas.map(([k,v])=>k==='sec'?`<tr class="sec"><td colspan="3">${v}</td></tr>`:`<tr><td class="k">${k}</td><td class="v">${esc(v??'')}</td><td style="width:90px;text-align:right">${v!=null&&v!==''&&v!=='NENHUM'?`<button type="button" class="btn min" data-copiar="${esc(v)}">COPIAR</button>`:''}</td></tr>`).join('')}</table>`;
