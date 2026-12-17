@@ -208,7 +208,8 @@ function varianteCil(base, nomes, cilMax) {
 }
 async function fazerPronta(p, R, regra) {
   // prontas ainda em teste: só consulta e mexe no carrinho; nunca finaliza pedido
-  const envioAntes = modoEnvio; modoEnvio = false; liberaCarrinho = true
+  // envio de verdade só com os dois ligados: robo_modo = ENVIAR e prontas_modo = ENVIAR
+  const envioAntes = modoEnvio; modoEnvio = envioAntes && String(R.prontas_modo || 'TESTE').toUpperCase() === 'ENVIAR'; liberaCarrinho = true
   pusNoCarrinho = false
   try { return await fazerProntaTeste(p, R, regra) }
   catch (e) {
@@ -285,6 +286,7 @@ async function fazerProntaTeste(p, R, regra) {
   await entrar()
   const existente = await consultarPorOC(p.os)
   if (existente) anota('ATENÇÃO: já existe pedido na Braslab com esta OS')
+  if (existente && modoEnvio) return { situacao: 'ENVIADO', pedido: existente, jaExistia: true, relatorio: { passos: [...passos], aviso: 'já existia pedido na Braslab com esta ordem de compra; não foi feito outro' } }
   await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' })
   await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
   const qIni = await qtdCarrinho()
@@ -380,7 +382,22 @@ async function fazerProntaTeste(p, R, regra) {
   anota('tela de finalizar: ' + new URL(page.url()).pathname + ' · itens: ' + itF.linhas.join(' | '))
   // preenche a ordem de compra só para o print (o robô NÃO clica em ENVIAR PEDIDO no teste)
   await preencher('#oc', p.os, 'ordem de compra')
-  await foto('P6 Tela do carrinho (sem finalizar)')
+  await foto(modoEnvio ? 'P6 Tela de finalizar' : 'P6 Tela do carrinho (sem finalizar)')
+  if (modoEnvio) {
+    // confere que no carrinho só está o par deste pedido antes de enviar
+    const qtdTotal = lotes.reduce((a, l) => a + l.qtd, 0)
+    if (qFim !== qtdTotal) { const ok = await esvaziarCarrinho('quantidade diferente'); pusNoCarrinho = !ok; throw new Error(`Carrinho com ${qFim} e o pedido pede ${qtdTotal}. Não enviei${ok ? ' (carrinho esvaziado)' : ''}.`) }
+    const oc = await page.locator('#oc').inputValue().catch(() => '')
+    if (String(oc).trim() !== String(p.os)) throw new Error(`Ordem de compra na tela (${oc}) diferente da OS ${p.os}. Não enviei.`)
+    const texto = await enviarPedido()
+    const doTexto = (texto.match(/ID do pedido\s*:?\s*(\d{5,})/i) || texto.match(/pedido[^0-9]{0,40}(\d{5,})/i) || [])[1] || null
+    const daConsulta = await consultarPorOC(p.os)
+    const numero = daConsulta || doTexto
+    pusNoCarrinho = false
+    const relatorio = { passos: [...passos], rede: [...rede], textoEnvio: texto.slice(0, 1500) }
+    if (!numero) throw Object.assign(new Error('Cliquei em ENVIAR PEDIDO (lente pronta) mas não achei o número. CONFIRA NO PORTAL antes de colocar na fila de novo.'), { relatorio })
+    return { situacao: 'ENVIADO', pedido: numero, relatorio }
+  }
   const invCar = await inventario()
   const botoesCar = await page.evaluate(() => [...document.querySelectorAll('button,a,input[type=button],input[type=submit]')].filter((e) => e.offsetParent).map((e) => (e.innerText || e.value || '').replace(/\s+/g, ' ').trim()).filter((t) => t && t.length < 40)).catch(() => [])
   anota('botões no carrinho: ' + [...new Set(botoesCar)].join(' | '))
