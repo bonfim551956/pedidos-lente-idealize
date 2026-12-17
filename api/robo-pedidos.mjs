@@ -220,36 +220,60 @@ async function fazerPronta(p, R, regra) {
 const txt = async (n) => (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, n)
 // lê "QTDE. DE ITENS" do carrinho no topo
 async function qtdCarrinho() {
-  const t = await txt(3000); const m = t.match(/SEU CARRINHO\s+QTDE\.? DE ITENS\s+([\d.,]+)/i) || t.match(/([\d.,]+)\s*QTDE\.? DE ITENS/i)
-  return m ? Number(m[1].replace(/\./g, '').replace(',', '.')) : null
+  const t = await txt(4000); const m = t.match(/QTDE\.? DE ITENS\s+([\d.,]+)/i)
+  if (!m) { anota('não consegui ler a quantidade do carrinho'); return -1 }
+  return Number(m[1].replace(/\./g, '').replace(',', '.'))
 }
 // html enxuto de um pedaço da tela (para mapear)
 async function htmlDe(seletor, n = 2500) {
   return page.evaluate(({ seletor, n }) => { const e = document.querySelector(seletor); if (!e) return ''
     return e.outerHTML.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/\s+/g, ' ').slice(0, n) }, { seletor, n }).catch(() => '')
 }
-// tira tudo do carrinho da loja (só se o robô colocou algo ou se sobrou de um teste)
+// abre a tela do pedido de prontas (/gravarAtacado) pelo carrinho do topo
+async function abrirFinalizar() {
+  if (new URL(page.url()).pathname === '/gravarAtacado') return true
+  const v = page.getByText(/VISUALIZAR PEDIDO/i).first()
+  if (!(await v.count())) { anota('botão VISUALIZAR PEDIDO não achado'); return false }
+  await v.evaluate((e) => e.click()).catch(() => {}); await page.waitForTimeout(4000)
+  await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+  return new URL(page.url()).pathname === '/gravarAtacado'
+}
+// itens da tela de finalizar: html da tabela e os controles de cada linha
+async function itensFinalizar() {
+  return page.evaluate(() => {
+    const t = [...document.querySelectorAll('table')].find((x) => /C[ÓO]DIGO/i.test(x.innerText) && /PRODUTO/i.test(x.innerText))
+    if (!t) return { html: '', linhas: [] }
+    const limpo = (h) => h.replace(/\s(style)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/\s+/g, ' ')
+    const linhas = [...t.querySelectorAll('tbody tr')].filter((tr) => tr.querySelector('td')).map((tr) => tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 100))
+    return { html: limpo(t.outerHTML).slice(0, 3000), linhas }
+  }).catch(() => ({ html: '', linhas: [] }))
+}
+// tira tudo do carrinho da loja (só itens que o robô pôs, ou com autorização no Cadastros)
 async function esvaziarCarrinho(onde) {
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     const q = await qtdCarrinho()
-    if (!q) { anota(`carrinho (${onde}): vazio`); return true }
+    if (q === 0) { anota(`carrinho (${onde}): vazio`); return true }
+    if (!(await abrirFinalizar())) return false
+    const it = await itensFinalizar()
+    if (i === 0) anota(`carrinho (${onde}) itens: ${it.linhas.join(' | ')} · html ${it.html}`)
     const r = await page.evaluate(() => {
-      const vis = (e) => e.offsetParent !== null
-      const els = [...document.querySelectorAll('a,button,i,span')].filter(vis).filter((e) => /remover|excluir|limpar|esvaziar|lixeira/i.test((e.textContent || '') + ' ' + (e.title || '') + ' ' + (e.getAttribute('aria-label') || '')) || /trash|lixo|delete|remove/i.test(e.className || ''))
-      const el = els.find((e) => /limpar|esvaziar/i.test(e.textContent || '')) || els[0]
-      if (!el) return 'nenhum botão de remover'
-      const c = el.closest('a,button') || el; c.click(); return 'cliquei ' + (c.textContent || c.className || c.tagName).replace(/\s+/g, ' ').trim().slice(0, 40)
+      const t = [...document.querySelectorAll('table')].find((x) => /C[ÓO]DIGO/i.test(x.innerText) && /PRODUTO/i.test(x.innerText))
+      const raiz = t || document
+      const cands = [...raiz.querySelectorAll('a,button,i,img,span,[onclick]')].filter((e) => e.offsetParent !== null)
+      const sinal = (e) => [e.textContent, e.title, e.getAttribute('aria-label'), e.className, e.getAttribute('onclick'), e.getAttribute('src'), e.getAttribute('href')].join(' ')
+      const el = cands.find((e) => /remov|exclu|delet|lixeira|trash|lixo|apagar/i.test(sinal(e)))
+      if (!el) return 'nenhum controle de remover · ' + cands.slice(0, 12).map((e) => e.tagName + ':' + sinal(e).replace(/\s+/g, ' ').trim().slice(0, 60)).join(' || ')
+      const c = el.closest('a,button,[onclick]') || el; c.click(); return 'cliquei ' + sinal(c).replace(/\s+/g, ' ').trim().slice(0, 80)
     }).catch((x) => 'erro ' + x.message)
-    anota(`esvaziar carrinho (${onde}, ${q} itens): ${r}`)
-    await page.waitForTimeout(2000); await fecharAlerta('esvaziar'); await page.waitForTimeout(2000)
-    if (/nenhum botão/.test(r)) {
-      // abre o carrinho e tenta lá dentro
-      const c = page.getByText(/SEU CARRINHO/i).first()
-      if (await c.count()) { await c.click().catch(() => {}); await page.waitForTimeout(3000); anota('abriu o carrinho para esvaziar: ' + new URL(page.url()).pathname) }
-      else return false
-    }
+    anota(`remover (${onde}): ${r}`)
+    if (/nenhum controle|erro/.test(r)) return false
+    await page.waitForTimeout(2000)
+    // confirma a remoção no aviso do portal
+    const sw = await page.evaluate(() => { const m = document.querySelector('.swal2-popup, .swal-modal, .sweet-alert'); return m && m.offsetParent !== null ? m.innerText.replace(/\s+/g, ' ').slice(0, 200) : '' }).catch(() => '')
+    if (sw) { anota('aviso ao remover: ' + sw); await page.locator('.swal2-confirm, .swal-button--confirm, .confirm').first().click({ timeout: 3000 }).catch(() => {}) }
+    await page.waitForTimeout(3000); await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {})
   }
-  const q = await qtdCarrinho(); anota(`carrinho (${onde}) depois de esvaziar: ${q}`); return !q
+  const q = await qtdCarrinho(); anota(`carrinho (${onde}) depois de esvaziar: ${q}`); return q === 0
 }
 async function fazerProntaTeste(p, R, regra) {
   const multifocal = regra.tipo !== 'VISÃO SIMPLES'
@@ -265,7 +289,8 @@ async function fazerProntaTeste(p, R, regra) {
   await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
   const qIni = await qtdCarrinho()
   anota(`carrinho da loja antes de começar: ${qIni}`)
-  if (qIni) throw new Error(`O carrinho da Braslab já tem ${qIni} item(ns) de outra pessoa/teste. O robô não mexe: esvazie ou finalize no portal e coloque de novo na fila.`)
+  if (qIni && R.prontas_esvaziar_antes === true) { pusNoCarrinho = true; if (!(await esvaziarCarrinho('antes de começar'))) throw new Error('Não consegui esvaziar o carrinho da Braslab.'); await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' }) }
+  else if (qIni) throw new Error(`O carrinho da Braslab já tem ${qIni} item(ns) de outra pessoa/teste. O robô não mexe: esvazie ou finalize no portal e coloque de novo na fila.`)
   const abrirProntas = async () => {
     const menu = page.locator('a', { hasText: /^\s*Lentes\s*prontas/i }).first()
     if (await menu.count()) { await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForTimeout(4000) }
@@ -317,11 +342,11 @@ async function fazerProntaTeste(p, R, regra) {
       const limpo = (h) => h.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/\s+/g, ' ')
       const html = limpo(box.outerHTML).slice(0, 4000)
       const cks = [...box.querySelectorAll('input[type=checkbox]')].filter((c) => !/todos/i.test((c.closest('label,div,th,td')?.innerText || '') + c.id + c.name))
-      const itens = cks.map((c) => { const lin = c.closest('tr') || c.closest('[class*=row],li,div'); return { c, lin, txt: (lin?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80) } })
+      const itens = cks.map((c) => { const q0 = document.getElementById(c.id.replace(/_checkbox$/, '')); return { c, lin: null, txt: q0 ? q0.name.split('|').pop() : c.name } })
       if (itens.length !== 1) return { ok: false, msg: `resultado com ${itens.length} itens: ` + itens.map((x) => x.txt).join(' | '), html }
       const it = itens[0]
       if (!it.c.checked) it.c.click()
-      const q = [...(it.lin || box).querySelectorAll('input')].find((x) => x.type !== 'checkbox' && x.type !== 'hidden' && vis(x))
+      const q = document.getElementById(it.c.id.replace(/_checkbox$/, '')) || [...(it.lin || box).querySelectorAll('input')].find((x) => x.type !== 'checkbox' && x.type !== 'hidden' && vis(x))
       const v = qtd.toFixed(2).replace('.', ',')
       if (q) { q.focus(); q.value = v; ['input', 'change', 'keyup', 'blur'].forEach((ev) => q.dispatchEvent(new Event(ev, { bubbles: true }))) }
       return { ok: true, desc: it.txt, marcado: it.c.checked, qtdCampo: q ? (q.id || q.name || 'sem id') + '=' + q.value : 'sem campo de qtde', html }
@@ -338,14 +363,23 @@ async function fazerProntaTeste(p, R, regra) {
     anota('clica: ' + (await add.innerText().catch(() => '')).replace(/\s+/g, ' ').trim())
     pusNoCarrinho = true
     await add.click().catch(() => add.evaluate((e) => e.click()))
-    await page.waitForTimeout(4000); await fecharAlerta('adicionar')
+    await page.waitForTimeout(4000)
+    const aviso = await page.evaluate(() => { const m = document.querySelector('.swal2-popup, .swal-modal, .sweet-alert'); return m && m.offsetParent !== null ? m.innerText.replace(/\s+/g, ' ').slice(0, 200) : '' }).catch(() => '')
+    anota('aviso ao adicionar: ' + aviso)
+    // fecha o aviso em "Continuar Comprando" (não vai para finalizar aqui)
+    await page.locator('.swal2-cancel, .swal2-deny, button:has-text("Continuar Comprando")').first().click({ timeout: 3000 }).catch(() => {})
+    await page.waitForTimeout(2000)
     anota(`carrinho depois de ${l.olhos}: ${await qtdCarrinho()}`)
   }
   await foto('P5 Carrinho com o par')
   // abre o carrinho e mapeia a finalização, SEM finalizar
-  const car = page.getByText(/SEU CARRINHO/i).first()
-  if (await car.count()) { await car.click().catch(() => {}); await page.waitForTimeout(4000); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {}) }
-  anota('tela do carrinho: ' + new URL(page.url()).pathname + ' · ' + (await txt(1800)))
+  const qFim = await qtdCarrinho()
+  anota(`quantidade no carrinho: ${qFim} (esperado 1,00 = 1 par)`)
+  await abrirFinalizar()
+  const itF = await itensFinalizar()
+  anota('tela de finalizar: ' + new URL(page.url()).pathname + ' · itens: ' + itF.linhas.join(' | '))
+  // preenche a ordem de compra só para o print (o robô NÃO clica em ENVIAR PEDIDO no teste)
+  await preencher('#oc', p.os, 'ordem de compra')
   await foto('P6 Tela do carrinho (sem finalizar)')
   const invCar = await inventario()
   const botoesCar = await page.evaluate(() => [...document.querySelectorAll('button,a,input[type=button],input[type=submit]')].filter((e) => e.offsetParent).map((e) => (e.innerText || e.value || '').replace(/\s+/g, ' ').trim()).filter((t) => t && t.length < 40)).catch(() => [])
