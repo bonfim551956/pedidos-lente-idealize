@@ -303,8 +303,10 @@ async function fazerProntaTeste(p, R, regra) {
     await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
   }
   await abrirProntas()
+  // o portal lembra o último tipo/favoritos escolhidos por quem usou: acerta antes de buscar
+  await prepararProntas(multifocal ? 'MULTIFOCAL ACABADO' : 'VISÃO SIMPLES', false)
   await foto('P1 Lentes prontas')
-  const busca = page.locator('input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
+  const busca = page.locator('#consultaItem, input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
   const termo = regra.produto
   if (await busca.count()) { await busca.fill(termo).catch(() => {}); await busca.press('Enter').catch(() => {}); await page.waitForTimeout(4000); anota('buscou: ' + termo) }
   else anota('campo de busca não encontrado na tela de prontas')
@@ -684,6 +686,25 @@ async function testarPrecos(p, produtos, zerar = true) {
   return { itens }
 }
 
+// tela de Lentes prontas: escolhe o "Tipo de Produtos", desliga FAVORITOS e liga/desliga PEDIDO EM GRADE
+async function prepararProntas(tipo, grade) {
+  const r = await page.evaluate(({ tipo, grade }) => {
+    const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim()
+    const out = []
+    const sel = [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => /MULTIFOCAL ACABADO/i.test(o.text)))
+    if (sel) {
+      const o = [...sel.options].find((x) => n(x.text) === n(tipo))
+      out.push('select#' + sel.id + ' opções: ' + [...sel.options].map((x) => x.text).join('|'))
+      if (o && sel.value !== o.value) { if (window.jQuery) window.jQuery(sel).val(o.value).trigger('change'); else { sel.value = o.value; sel.dispatchEvent(new Event('change', { bubbles: true })) } out.push('tipo → ' + o.text) }
+      else out.push(o ? 'tipo já era ' + o.text : 'tipo ' + tipo + ' não existe')
+    } else out.push('select de tipo não achado')
+    const fav = document.getElementById('switchFavoritos'); if (fav && fav.checked) { fav.click(); out.push('favoritos desligado') }
+    const gr = document.getElementById('EscolhaGrade'); if (gr && gr.checked !== !!grade) { gr.click(); out.push('grade ' + (grade ? 'ligada' : 'desligada')) }
+    return out.join(' · ')
+  }, { tipo, grade }).catch((x) => 'erro ' + x.message)
+  anota('tela de prontas: ' + r)
+  await page.waitForTimeout(3000); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+}
 async function explorarEstoque(te) {
   passos.length = 0; prints.length = 0
   const limpo = (h) => h.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/<img[^>]*>/g, '<img/>').replace(/\s+/g, ' ')
@@ -694,10 +715,8 @@ async function explorarEstoque(te) {
   const menu = page.locator('a', { hasText: /^\s*Lentes\s*prontas/i }).first()
   await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForTimeout(4000)
   await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
-  // 1) IMPORTAR ARQUIVOS: abre e mostra o que pede (não envia arquivo)
-  const imp = page.getByText(/IMPORTAR ARQUIVOS/i).first()
-  if (await imp.count()) { await imp.click().catch(() => {}); await page.waitForTimeout(3000) }
-  const modal = await page.evaluate(() => { const m = [...document.querySelectorAll('.modal, [role=dialog], .swal2-popup')].find((e) => e.offsetParent); return m ? m.outerHTML : '' }).catch(() => '')
+  // 1) IMPORTAR ARQUIVOS: como é o botão (input de arquivo?) e o texto de ajuda
+  const modal = await page.evaluate(() => { const b = [...document.querySelectorAll('a,button,label,div')].find((e) => e.childElementCount <= 1 && /IMPORTAR ARQUIVOS/i.test(e.textContent || '')); const box = b && (b.closest('div')?.parentElement || b); const files = [...document.querySelectorAll('input[type=file]')].map((f) => f.outerHTML).join(' '); const ajuda = [...document.querySelectorAll('*')].find((e) => e.childElementCount > 0 && /Modelos para realizar importa/i.test(e.textContent || '') && e.textContent.length < 800); return 'BOTÃO: ' + (box ? box.outerHTML : '') + ' || FILES: ' + files + ' || AJUDA: ' + (ajuda ? ajuda.outerHTML : '') }).catch(() => '')
   anota('IMPORTAR ARQUIVOS (html): ' + limpo(modal).slice(0, 5000))
   const imgs = await page.evaluate(() => [...document.querySelectorAll('.modal img, [role=dialog] img')].filter((e) => e.offsetParent).map((e) => e.src).slice(0, 5)).catch(() => [])
   anota('imagens do modal: ' + imgs.join(' | '))
@@ -705,11 +724,9 @@ async function explorarEstoque(te) {
   await page.keyboard.press('Escape').catch(() => {}); await page.waitForTimeout(1000)
   await page.locator('.modal.show .close, .modal.show [data-dismiss=modal], .modal.show button:has-text("Fechar")').first().click({ timeout: 2000 }).catch(() => {})
   await page.waitForTimeout(1000)
-  // 2) PEDIDO EM GRADE: liga a chave, busca a lente e abre
-  const grade = await page.evaluate(() => { const l = [...document.querySelectorAll('label,span,p,div')].find((e) => e.childElementCount === 0 && /PEDIDO EM GRADE/i.test(e.textContent)); if (!l) return 'não achei'; const box = l.closest('div'); const i = (l.htmlFor && document.getElementById(l.htmlFor)) || (box && box.parentElement && box.parentElement.querySelector('input[type=checkbox]')); if (!i) return 'sem checkbox'; if (!i.checked) i.click(); return 'ligado ' + (i.id || i.name) }).catch((x) => 'erro ' + x.message)
-  anota('pedido em grade: ' + grade)
-  await page.waitForTimeout(2500)
-  const busca = page.locator('input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
+  // 2) PEDIDO EM GRADE: tipo VISÃO SIMPLES, sem favoritos, grade ligada; busca a lente e abre
+  await prepararProntas('VISÃO SIMPLES', true)
+  const busca = page.locator('#consultaItem').first()
   if (await busca.count()) { await busca.fill(te.produto || 'C.O. A.R. 1.56').catch(() => {}); await busca.press('Enter').catch(() => {}); await page.waitForTimeout(4000) }
   const alvo = norm(te.produto || 'C.O. A.R. 1.56')
   const abriu = await page.evaluate((alvo) => { const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim(); const el = [...document.querySelectorAll('a,button,div,h5,h6,span,p')].filter((e) => e.offsetParent && n(e.textContent) === alvo)[0]; if (!el) return 'não achei'; (el.closest('a,button,[onclick],.card') || el).click(); return 'ok' }, alvo).catch((x) => 'erro ' + x.message)
