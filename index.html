@@ -229,7 +229,7 @@ const TIPOS_ARM=[['NENHUM','0'],['ZILO','1'],['METAL','2'],['FIO DE NYLON','3'],
 const MOD={13:'M8 12 Q8 8 12 8 H50 Q54 8 54 12 V30 Q54 40 44 40 H18 Q8 40 8 30 Z',14:'M6 10 Q30 4 54 12 Q53 34 40 40 H18 Q8 38 6 10 Z',15:'M8 10 H54 Q55 30 40 40 Q20 44 10 30 Q6 20 8 10 Z',16:'M14 24 A17 17 0 1 0 48 24 A17 17 0 1 0 14 24 Z',17:'M6 14 Q30 6 55 12 Q51 32 34 35 H20 Q8 32 6 14 Z',18:'M8 6 H54 V38 Q54 43 49 43 H13 Q8 43 8 38 Z',19:'M10 12 Q30 5 52 12 Q55 30 40 40 Q24 44 14 36 Q6 26 10 12 Z',20:'M8 9 H54 Q54 32 42 40 H20 Q8 32 8 9 Z',21:'M8 12 Q8 7 14 7 H48 Q54 7 54 13 V28 Q54 40 42 40 H20 Q8 40 8 28 Z'};
 const ROT={A_CONFERIR:'A CONFERIR',AGUARDANDO_APROVACAO:'AGUARDANDO APROVAÇÃO',APROVADO:'APROVADO · AGUARDANDO ROBÔ',ENVIADO:'ENVIADO À BRASLAB',DEVOLVIDO:'DEVOLVIDO À LOJA',CANCELADO:'CANCELADO'};
 
-let REGRAS={}; let U=null, PED=[], SEL=null, FILTRO='A_CONFERIR', EQ=[], RASC=null, IMG={};
+let REGRAS={}, FIN={}; let U=null, PED=[], SEL=null, FILTRO='A_CONFERIR', EQ=[], RASC=null, IMG={};
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const up=v=>v==null?null:String(v).trim().toUpperCase()||null;
@@ -303,7 +303,12 @@ function iniciar(){
   $('#esSalvar').onclick=salvarEstoque;$('#esSoAlerta').onchange=desenharEstoque;
   api('armacao_modelos?select=modelo,imagem').then(l=>{(l||[]).forEach(x=>IMG[x.modelo]=x.imagem);if(RASC)desenharDetalhe();if(!$('#abaEquiv').classList.contains('hide'))desenharImgs();}).catch(()=>{});
   if(APROVA.includes(U.r))api('robo_regras?select=chave,valor').then(l=>{(l||[]).forEach(x=>REGRAS[x.chave]=x.valor);if(RASC)desenharDetalhe();}).catch(()=>{});
-  carregar();setInterval(()=>{if(!RASC)carregar();},60000);
+  carregar();
+  // tempo real: qualquer mudança nos pedidos ou no financeiro atualiza a fila na hora
+  tempoReal();
+  // reserva, caso a conexão caia: confere a cada 60 s e ao voltar para a tela
+  setInterval(()=>{if(!document.hidden)carregar();},60000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)carregar();});
 }
 function abrirAba(a){
   if((a==='equiv'||a==='estoque')&&!APROVA.includes(U.r))a='pedidos';
@@ -314,13 +319,39 @@ function abrirAba(a){
 }
 
 // ── FILA ──────────────────────────────────────────────────────────────────
+let RT_TIMER=null;
+function tempoReal(){
+  let ws,hb,ref=0;
+  const enviar=m=>{try{ws.send(JSON.stringify({...m,ref:String(++ref)}));}catch(e){}};
+  const abrirWs=()=>{
+    ws=new WebSocket(SB_URL.replace('https://','wss://')+'/realtime/v1/websocket?apikey='+SB_KEY+'&vsn=1.0.0');
+    ws.onopen=()=>{
+      enviar({topic:'realtime:pedidos_lente',event:'phx_join',join_ref:'1',payload:{access_token:SB_KEY,config:{broadcast:{self:false},presence:{key:''},
+        postgres_changes:[{event:'*',schema:'public',table:'pedidos_lente',filter:'unidade=eq.'+UNIDADE},{event:'*',schema:'public',table:'pedidos_lente_financeiro'}]}}});
+      hb=setInterval(()=>enviar({topic:'phoenix',event:'heartbeat',payload:{}}),25000);
+      carregar();
+    };
+    ws.onmessage=e=>{let m;try{m=JSON.parse(e.data);}catch(x){return;}
+      if(m.event==='postgres_changes'){clearTimeout(RT_TIMER);RT_TIMER=setTimeout(()=>carregar(),600);}};
+    ws.onclose=()=>{clearInterval(hb);setTimeout(abrirWs,5000);};
+  };
+  abrirWs();
+}
+let CARREGANDO=false,DE_NOVO=false;
 async function carregar(avisar){
+  if(CARREGANDO){DE_NOVO=true;return;}CARREGANDO=true;
   try{
-    PED=await api('pedidos_lente?unidade=eq.'+UNIDADE+'&order=dt_venda.desc,os.desc,oculos.asc&limit=500');
-    desenharFiltros();desenharLista();
-    if(SEL&&!RASC){const p=PED.find(x=>x.id===SEL);if(p)abrir(p.id,true);}
+    const [ped,fin]=await Promise.all([api('pedidos_lente?unidade=eq.'+UNIDADE+'&order=dt_venda.desc,os.desc,oculos.asc&limit=500'),
+      api('pedidos_lente_financeiro?select=os_card_id,dados,atualizado_em').catch(()=>null)]);
+    const finMudou=fin&&JSON.stringify(fin)!==JSON.stringify(Object.values(FIN));
+    if(fin){FIN={};fin.forEach(x=>FIN[x.os_card_id]=x);}
+    PED=ped;desenharFiltros();desenharLista();
+    if(SEL){const p=PED.find(x=>x.id===SEL);
+      // pedido aberto: recarrega se mudou (robô, outra pessoa, pagamento), menos quando há alteração sem salvar
+      if(p&&(!RASC||(!RASC._sujo&&(RASC.id!==p.id||RASC.updated_at!==p.updated_at||finMudou))))abrir(p.id);}
     if(avisar)toast('FILA ATUALIZADA');
   }catch(e){$('#lista').innerHTML='<div class="aviso vm">NÃO FOI POSSÍVEL CARREGAR OS PEDIDOS.</div>';}
+  finally{CARREGANDO=false;if(DE_NOVO){DE_NOVO=false;carregar();}}
 }
 function desenharFiltros(){
   const ordem=['A_CONFERIR','AGUARDANDO_APROVACAO','APROVADO','ENVIADO','DEVOLVIDO','CANCELADO'];
@@ -328,15 +359,55 @@ function desenharFiltros(){
   $('#filtros').innerHTML=ordem.map(s=>`<button type="button" class="chip" data-s="${s}" aria-pressed="${FILTRO===s}">${ROT[s].split(' ·')[0]} · ${c[s]||0}</button>`).join('');
   $('#filtros').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{FILTRO=b.dataset.s;desenharFiltros();desenharLista();});
 }
-function desenharLista(){
+function visiveis(){
   const q=($('#busca').value||'').trim().toUpperCase();
-  const l=PED.filter(p=>p.status===FILTRO&&(!q||String(p.os).includes(q)||String(p.cliente||'').toUpperCase().includes(q)));
+  return PED.filter(p=>p.status===FILTRO&&(!q||String(p.os).includes(q)||String(p.cliente||'').toUpperCase().includes(q)));
+}
+function desenharLista(){
+  const l=visiveis();
   $('#lista').innerHTML=l.length?l.map(p=>`<button type="button" class="item" data-id="${esc(p.id)}" aria-current="${p.id===SEL}">
     <span class="l1"><strong>OS ${esc(p.os)}${p.letra&&p.letra!=='A'?' '+esc(p.letra):''} · ÓCULOS ${p.oculos}</strong><span class="muted">${p.dt_venda?p.dt_venda.split('-').reverse().join('/'):''}</span></span>
     <span>${esc(p.cliente||'')}</span><span class="muted">${esc(p.lente_pdv||'')}</span>
-    <span class="st st-${p.status}">${ROT[p.status]}${alterado(p)?' · VENDA ALTERADA':''}</span></button>`).join('')
+    <span class="st st-${p.status}">${ROT[p.status]}${alterado(p)?' · VENDA ALTERADA':''}</span>${seloFin(p)}</button>`).join('')
     :'<div class="vazio">NADA NESTA ETAPA.</div>';
   $('#lista').querySelectorAll('.item').forEach(b=>b.onclick=()=>{if(RASC&&RASC.id!==b.dataset.id&&RASC._sujo&&!confirm('Há alterações não salvas neste pedido. Sair mesmo assim?'))return;abrir(b.dataset.id);});
+}
+// ── FINANCEIRO DA VENDA (vem do PDV a cada 5 min) ─────────────────────────
+const brl=v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const dtbr=d=>d?String(d).slice(0,10).split('-').reverse().join('/'):'';
+const hojeIso=()=>new Date(Date.now()-3*3600e3).toISOString().slice(0,10);
+function finDe(p){return (FIN[p.os_card_id]||{}).dados||null;}
+function vencidas(f){return (f.parcelas||[]).filter(x=>x.status==='aberta'&&x.vencimento&&x.vencimento<hojeIso());}
+function seloFin(p){const f=finDe(p);if(!f)return '';
+  const v=vencidas(f).length,a=Number(f.a_receber||0);
+  if(v)return `<span class="st" style="color:#B91C1C">PARCELA VENCIDA</span>`;
+  if(a>0)return `<span class="st" style="color:#B45309">SALDO A RECEBER ${brl(a)}</span>`;
+  if(Number(f.total||0)>0)return `<span class="st" style="color:#047857">PAGO</span>`;
+  return '';}
+function nomeForma(x){
+  const F={DINHEIRO:'DINHEIRO',PIX:'PIX',CARTAO:'CARTÃO',ASAAS:'CARNÊ / BOLETO ASAAS',BOLETO:'BOLETO',LINK_PAGAMENTO:'LINK DE PAGAMENTO',CREDIARIO:'CREDIÁRIO'};
+  let t=F[x.forma]||String(x.forma||'').replace(/_/g,' ');
+  if(x.modalidade)t+=' '+(x.modalidade==='CREDITO'?'CRÉDITO':x.modalidade==='DEBITO'?'DÉBITO':x.modalidade);
+  if(x.bandeira)t+=' '+String(x.bandeira).toUpperCase();
+  if(x.parcelas>1)t+=' · '+x.parcelas+'X';
+  return t;}
+function blocoFin(p){
+  const f=finDe(p),at=(FIN[p.os_card_id]||{}).atualizado_em;
+  if(!f)return `<section class="card"><div class="rodape"><h2 style="font-size:18px">FINANCEIRO DA VENDA</h2></div><div class="muted">AINDA SEM DADOS DO PDV PARA ESTA VENDA.</div></section>`;
+  const a=Number(f.a_receber||0),venc=vencidas(f),hoje=hojeIso();
+  const sit=venc.length?['vm','TEM PARCELA VENCIDA — CONFIRA ANTES DE PEDIR A LENTE.']:a>0?['am','FALTA RECEBER '+brl(a)+' NA LOJA.']:Number(f.total||0)>0?['vd','VENDA QUITADA NA LOJA.']:['az','VENDA SEM VALOR (R$ 0,00).'];
+  const kpi=(r,v,c)=>`<div style="flex:1;min-width:140px;border:1px solid #E5E7EB;border-radius:8px;padding:12px"><div class="muted">${r}</div><strong style="font-size:20px;${c?'color:'+c:''}">${v}</strong></div>`;
+  const formas=(f.formas||[]).map(x=>`<tr><td style="text-align:left">${dtbr(x.data)}</td><td style="text-align:left">${esc(nomeForma(x))}</td><td style="text-align:right">${brl(x.valor)}</td></tr>`).join('');
+  const parc=(f.parcelas||[]).map(x=>{const vc=x.status==='aberta'&&x.vencimento<hoje;
+    const st=x.status==='paga'?['PAGA'+(x.pago_em?' EM '+dtbr(x.pago_em):''),'#047857']:vc?['VENCIDA','#B91C1C']:['EM ABERTO','#4B5563'];
+    return `<tr><td style="text-align:left">${x.parcela}/${x.de}</td><td style="text-align:left">${esc(nomeForma({forma:x.forma}))}</td><td style="text-align:left">${dtbr(x.vencimento)}</td><td style="text-align:right">${brl(x.valor)}</td><td style="text-align:left;font-weight:700;color:${st[1]}">${st[0]}</td></tr>`;}).join('');
+  return `<section class="card">
+    <div class="rodape"><h2 style="font-size:18px">FINANCEIRO DA VENDA</h2><span class="muted">DO PDV${at?' · ATUALIZADO ÀS '+new Date(at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):''}</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">${kpi('TOTAL DA VENDA',brl(f.total))}${kpi('RECEBIDO',brl(f.recebido),'#047857')}${kpi('SALDO A RECEBER',brl(a),a>0?'#B45309':'')}</div>
+    <div class="aviso ${sit[0]==='vd'?'az" style="background:#ECFDF5;border-color:#6EE7B7;color:#065F46':sit[0]}"><strong>${sit[1]}</strong></div>
+    ${formas?`<div class="muted" style="margin-top:12px">FORMAS DE PAGAMENTO</div><table style="width:100%;border-collapse:collapse;font-size:14px">${formas}</table>`:'<div class="muted" style="margin-top:12px">NENHUM PAGAMENTO LANÇADO.</div>'}
+    ${parc?`<div class="muted" style="margin-top:12px">PARCELAS (CARNÊ / CREDIÁRIO)</div><table style="width:100%;border-collapse:collapse;font-size:14px">${parc}</table>`:''}
+  </section>`;
 }
 const alterado=p=>p.grau_conferido_em&&p.pdv_atualizado_em&&new Date(p.pdv_atualizado_em)>new Date(p.grau_conferido_em);
 
@@ -374,7 +445,7 @@ function desenharDetalhe(){
     ${st==='DEVOLVIDO'?`<div class="aviso vm"><strong>DEVOLVIDO:</strong> ${esc(p.devolvido_motivo||'')} — ${esc(p.devolvido_por||'')}</div>`:''}
     ${alterado(p)?`<div class="aviso am"><strong>A VENDA MUDOU NO PDV DEPOIS DA CONFERÊNCIA.</strong> CONFIRA SE A RECEITA E A LENTE AINDA BATEM.${ed?' <button type="button" class="btn min" id="usarPdv">USAR DADOS DO PDV</button>':''}</div>`:''}
   </section>
-
+  ${blocoFin(p)}
   <section class="card">
     <div class="rodape"><h2 style="font-size:18px">1. CONFERIR O GRAU</h2><span class="muted">VEIO DO PDV · CAMPO EM AMARELO = DIFERENTE DO PDV</span></div>
     <div class="ovf"><table class="rx"><thead><tr><th style="text-align:left">OLHO</th>${campos.map(k=>`<th>${rot[k]}</th>`).join('')}</tr></thead><tbody>${linhaRx('OD')}${linhaRx('OE')}</tbody></table></div>
@@ -582,9 +653,17 @@ async function salvar(novo,acao,motivo,nPedido){
     // só grava se ninguém mexeu neste pedido desde que ele foi aberto
     const r=await api('pedidos_lente?id=eq.'+encodeURIComponent(p.id)+'&updated_at=eq.'+encodeURIComponent(p.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(corpo)});
     if(!r||!r.length){toast('ESTE PEDIDO FOI ALTERADO POR OUTRA PESSOA. RECARREGANDO…');RASC=null;await carregar();abrir(p.id);return;}
+    const antes=visiveis().map(x=>x.id),pos=Math.max(0,antes.indexOf(p.id));
     const i=PED.findIndex(x=>x.id===p.id);PED[i]=r[0];RASC=null;
-    if(novo){FILTRO=r[0].status;}
-    desenharFiltros();abrir(p.id);toast(novo?acao:'SALVO');
+    desenharFiltros();
+    if(novo&&r[0].status!==FILTRO){
+      // fica na mesma etapa e já abre o próximo pedido dela
+      const l=visiveis(),prox=l[Math.min(pos,l.length-1)];
+      if(prox)abrir(prox.id);
+      else{SEL=null;desenharLista();$('#detalhe').innerHTML='<div class="card vazio">NADA MAIS NESTA ETAPA. ESCOLHA OUTRA ETAPA NOS FILTROS ACIMA.</div>';}
+      scrollTo(0,0);
+    }else abrir(p.id);
+    toast(novo?acao:'SALVO');
   }catch(e){toast('NÃO FOI POSSÍVEL SALVAR. TENTE DE NOVO.');}
 }
 
