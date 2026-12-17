@@ -175,7 +175,7 @@ async function consultarPorOC(oc) {
     if (/Nenhum pedido encontrado/i.test(t)) return 'nao'
     const m = t.match(/ID do Pedido\s+(\d+)/); return m ? m[1] : false
   }, null, { timeout: 30000 }).then((h) => h.jsonValue()).catch(() => null)
-  if (r === null) { anota(`consulta da OC ${oc}: sem resposta`); return null }
+  if (r === null) { anota(`consulta da OC ${oc}: sem resposta — ${new URL(page.url()).pathname} · ` + (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 500)); await foto('consulta OC'); return null }
   if (r === 'nao') { anota(`consulta da OC ${oc}: nenhum pedido na Braslab`); return null }
   const texto = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ')
   const ocOk = new RegExp('Ordem de compra\\s*:?\\s*' + String(oc) + '\\b', 'i').test(texto)
