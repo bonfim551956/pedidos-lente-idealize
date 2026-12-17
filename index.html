@@ -364,7 +364,7 @@ function desenharDetalhe(){
   $('#detalhe').innerHTML=`
   <section class="card">
     <div class="rodape" style="align-items:flex-start">
-      <div><div class="muted">VENDA DO PDV · ORDEM DE COMPRA NA BRASLAB: OS ${esc(p.os)}</div>
+      <div><div class="muted">VENDA DO PDV · ORDEM DE COMPRA NA BRASLAB: ${esc(ocDe(p))}</div>
       <h1 style="font-size:24px">OS ${esc(p.os)}${p.letra&&p.letra!=='A'?' '+esc(p.letra):''} · ÓCULOS ${p.oculos} · ${esc(p.cliente||'')}</h1>
       <div class="muted">CONSULTOR ${esc(p.vendedor||'—')} · VENDA EM ${p.dt_venda?p.dt_venda.split('-').reverse().join('/'):'—'}</div></div>
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span class="st st-${st}" style="font-size:14px">${ROT[st]}</span>
@@ -445,13 +445,24 @@ function servicoSugerido(p){
 function blocoBraslab(p){
   const r=o=>(p.receita||[]).find(x=>x.olho===o)||{};
   const sg=v=>v==null||v===''?'':(Number(v)>0?'+':'')+Number(v).toFixed(2);
-  const linhas=[['sec','1. PEDIDO'],['ORDEM DE COMPRA',p.os],['sec','2. RECEITA'],['TIPO DE PRODUTO',p.braslab_tipo],['PRODUTO (OD E OE)',p.braslab_produto]];if((p.pdv||{}).visao_simples_para)linhas.push(['VISÃO SIMPLES PARA',p.pdv.visao_simples_para]);
+  const linhas=[['sec','1. PEDIDO'],['ORDEM DE COMPRA',ocDe(p)],['sec','2. RECEITA'],['TIPO DE PRODUTO',p.braslab_tipo],['PRODUTO (OD E OE)',p.braslab_produto]];if((p.pdv||{}).visao_simples_para)linhas.push(['VISÃO SIMPLES PARA',p.pdv.visao_simples_para]);
   ['OD','OE'].forEach(o=>{const x=r(o);linhas.push([o+' ESFÉRICO LONGE',sg(x.esf)],[o+' CILÍNDRICO',sg(x.cil)],[o+' EIXO',x.eixo??''],[o+' ADIÇÃO',sg(x.ad)],[o+' ESFÉRICO PERTO',sg(x.esf_perto)],[o+' DNP',x.dnp??''],[o+' ALTURA',x.alt??'']);});
   const sv=servicoSugerido(p);
   linhas.push(['sec','3. SERVIÇOS'],['SERVIÇO',sv||'NENHUM'],['sec','4. ARMAÇÃO'],['MODELO',p.arm_modelo],['TIPO DE ARMAÇÃO',p.arm_tipo],['ALTURA (MVA)',p.arm_mva],['HORIZONTAL (MHA)',p.arm_mha],['DIAGONAL MAIOR (DMA)',p.arm_dma],['PONTE',p.arm_ponte],['DIÂMETRO',p.arm_diametro??''],['sec','7. OBS.'],['OBSERVAÇÃO',p.observacao||'']);
   return `<table class="resumo">${linhas.map(([k,v])=>k==='sec'?`<tr class="sec"><td colspan="3">${v}</td></tr>`:`<tr><td class="k">${k}</td><td class="v">${esc(v??'')}</td><td style="width:90px;text-align:right">${v!=null&&v!==''&&v!=='NENHUM'?`<button type="button" class="btn min" data-copiar="${esc(v)}">COPIAR</button>`:''}</td></tr>`).join('')}</table>`;
 }
 // como o robô vai pedir (mesma regra do robô): lente pronta, regra de lente ou escolha manual
+// ordem de compra: a OS, ou OS-óculos quando a mesma OS tem mais de um pedido (6183-1, 6183-2)
+function ocDe(p){const n=PED.filter(x=>x.os_card_id===p.os_card_id&&x.status!=='CANCELADO').length;return n>1?p.os+'-'+(p.oculos||1):String(p.os);}
+// lente coberta por alguma regra (pronta ou regra de lente), sem depender do grau
+function coberturaLente(p){
+  const a=lenteAttr(p),idx=String(a.indice||''),trat=String(a.tratamento||'').toUpperCase(),mf=a.categoria==='multifocal',out=[];
+  const pr=(REGRAS.prontas||[]).find(r=>r.tipo===(mf?'MULTIFOCAL SEM CILÍNDRICO':'VISÃO SIMPLES')&&String(r.tratamento||'').toUpperCase()===trat&&(!r.indice||String(r.indice)===idx));
+  if(pr)out.push((mf?'SEM CILÍNDRICO: PRONTA ':'PRONTA ')+pr.produto);
+  const rl=(REGRAS.regras_lente||[]).find(r=>r.tipo===(mf?'MULTIFOCAL':'VISÃO SIMPLES')&&String(r.indice)===idx&&String(r.tratamento||'').toUpperCase()===trat);
+  if(rl&&mf)out.push((out.length?'COM CILÍNDRICO: ':'')+((rl.candidatas||[]).length?'A MAIS BARATA ENTRE '+[rl.produto,...rl.candidatas].join(' · '):rl.produto));
+  return out.length?out.join(' | '):null;
+}
 function prontaDe(p){
   const a=lenteAttr(p),trat=String(a.tratamento||'').toUpperCase(),idx=String(a.indice||'');
   const semCil=(p.receita||[]).every(x=>!Number(x.cil));
@@ -710,8 +721,14 @@ async function carregarEq(){
   $('#gSalvar').onclick=()=>gravarRegra('grau_armacao',{esf_acima:num($('#gEsf').value),cil_acima:num($('#gCil').value),indice_grau_alto:up($('#gIdx').value),zilo_esf_167:num($('#gZilo').value),multifocal_zilo_indice:up($('#gMultiZilo').value),multifocal_metal_indice:up($('#gMultiMetal').value),armacao_poli:linhas($('#gPoli').value)},'GRAU E ARMAÇÃO SALVOS');['#rMulti','#rAR','#rARid'].forEach(id=>$(id).disabled=!APROVA.includes(U.r));
   try{EQ=await api('lente_equivalencia?order=lente_pdv.asc');}catch(e){EQ=[];}
   const tem=new Set(EQ.map(e=>e.lente_pdv));
-  const sem=[...new Set(PED.map(p=>p.lente_pdv).filter(l=>l&&!tem.has(l)))];
-  $('#eqPendentes').innerHTML=sem.length?`<div class="aviso am"><strong>LENTES DOS PEDIDOS AINDA SEM EQUIVALÊNCIA:</strong> ${sem.map(esc).join(' · ')}</div>`:'';
+  // lentes dos pedidos sem equivalência: as que já têm regra aparecem como cobertas; só as sem regra pedem definição
+  if(!REGRAS.prontas){try{(await api('robo_regras?select=chave,valor')||[]).forEach(x=>REGRAS[x.chave]=x.valor);}catch(e){}}
+  const exemplo={};PED.forEach(p=>{if(p.lente_pdv&&!exemplo[p.lente_pdv])exemplo[p.lente_pdv]=p;});
+  const todas=Object.keys(exemplo).filter(l=>!tem.has(l)).sort();
+  const cob=todas.map(l=>({l,c:coberturaLente(exemplo[l])})).filter(x=>x.c);
+  const sem=todas.filter(l=>!cob.find(x=>x.l===l));
+  $('#eqPendentes').innerHTML=(sem.length?`<div class="aviso am"><strong>LENTES SEM REGRA E SEM EQUIVALÊNCIA (DEFINA ABAIXO):</strong> ${sem.map(esc).join(' · ')}</div>`:'<div class="aviso az"><strong>TODAS AS LENTES DOS PEDIDOS TÊM REGRA OU EQUIVALÊNCIA.</strong></div>')
+    +(cob.length?`<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">LENTES COBERTAS PELAS REGRAS (${cob.length}) · SÓ PREENCHA EQUIVALÊNCIA SE QUISER FORÇAR OUTRA LENTE</summary><table class="eq"><tbody>${cob.map(x=>`<tr><td style="width:40%">${esc(x.l)}</td><td>${esc(x.c)}</td></tr>`).join('')}</tbody></table></details>`:'');
   $('#eqLinhas').innerHTML=EQ.map(linhaEq).join('')+(sem.length?sem.map(s=>linhaEq({lente_pdv:s,ativo:true,_novo:true})).join(''):'');
   ligarEq();
 }
