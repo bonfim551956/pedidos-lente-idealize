@@ -816,6 +816,60 @@ async function explorarEstoque(te) {
   return { ok: true }
 }
 
+// ---------- pedido de estoque (20h) ----------
+const salvarEstoque = (token, id, dados) => adm('rpc/estoque_pedido_salvar', { method: 'POST', body: JSON.stringify({ p_token: token, p_id: id, p_dados: dados }) })
+async function principalEstoque(token) {
+  const ok = await adm('rpc/robo_lente_token_ok', { method: 'POST', body: JSON.stringify({ p: token || '' }) })
+  if (ok !== true) return { status: 401, corpo: { erro: 'acesso negado' } }
+  const E = ((await adm('robo_regras?select=valor&chave=eq.estoque'))[0] || {}).valor || {}
+  const modo = String(E.modo || 'DESLIGADO').toUpperCase()
+  if (modo === 'DESLIGADO') return { status: 200, corpo: { estoque: 'desligado' } }
+  const un = E.unidade || 'saovicente', min = Number(E.min), max = Number(E.max)
+  if (!(min > 0 && max >= min)) return { status: 200, corpo: { estoque: 'regras inválidas' } }
+  // não pede duas vezes no mesmo dia (vale só para pedido de verdade)
+  const hoje = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10)
+  const doDia = await adm(`estoque_pedidos?select=id,situacao&unidade=eq.${un}&criado_em=gte.${hoje}T03:00:00Z&situacao=not.in.(SIMULADO,ERRO)`)
+  if (modo === 'ENVIAR' && doDia.length) return { status: 200, corpo: { estoque: 'já foi feito hoje', id: doDia[0].id } }
+  // saldo do Sistema ADM e o que já foi pedido e não chegou
+  const saldo = await adm(`estoque_${un}?select=esf,cil,qty`)
+  const pend = await adm(`estoque_pedidos?select=itens&unidade=eq.${un}&situacao=in.(AGUARDANDO,PARCIAL,ATRASADO,ENVIANDO)`)
+  const k = (e, c) => Number(e).toFixed(2) + '|' + Number(c).toFixed(2), falta = {}
+  pend.forEach((p) => (p.itens || []).forEach((i) => { const f = Math.max(0, (i.lentes || 0) - (i.chegou || 0)); if (f) falta[k(i.esf, i.cil)] = (falta[k(i.esf, i.cil)] || 0) + f }))
+  const itens = saldo.filter((x) => Number(x.qty) < min).map((x) => ({ esf: Number(x.esf), cil: Number(x.cil), saldo: Number(x.qty), pendente: falta[k(x.esf, x.cil)] || 0 }))
+    .map((x) => ({ ...x, lentes: Math.max(0, max - x.saldo - x.pendente) })).filter((x) => x.lentes > 0)
+    .sort((a, b) => a.esf - b.esf || b.cil - a.cil)
+  if (!itens.length) return { status: 200, corpo: { estoque: 'nada para pedir' } }
+  const enviar = modo === 'ENVIAR'
+  const id = await salvarEstoque(token, null, { unidade: un, situacao: enviar ? 'ENVIANDO' : 'SIMULANDO', itens: itens.map((i) => ({ ...i, chegou: 0 })) })
+  modoEnvio = enviar; liberaCarrinho = true
+  await abrir()
+  try {
+    const out = await gradeEstoque(E.lente || 'C.O. A.R. 1.56', itens, enviar)
+    const naoFoi = out.itens.filter((i) => !i.ok)
+    if (naoFoi.length) anota('graus que a grade não tem: ' + naoFoi.map((i) => i.esf + '/' + i.cil).join(', '))
+    const pedidos = out.itens.filter((i) => i.ok).map((i) => ({ esf: i.esf, cil: i.cil, saldo: i.saldo, pendente: i.pendente, lentes: i.lentes, chegou: 0 }))
+    if (!enviar) {
+      await salvarEstoque(token, id, { situacao: 'SIMULADO', itens: pedidos, mensagem: passos.join(' | ').slice(0, 8000), prints: JSON.stringify(prints) })
+      return { status: 200, corpo: { estoque: 'simulado', id, lentes: pedidos.reduce((a, i) => a + i.lentes, 0) } }
+    }
+    // de verdade: confere o carrinho, preenche a ordem de compra e envia
+    if (Math.abs(out.carrinho - out.esperado) > 0.01) { const ok = await esvaziarCarrinho('quantidade diferente'); pusNoCarrinho = !ok; throw new Error(`Carrinho com ${out.carrinho} pares e o pedido pede ${out.esperado}. Não enviei.`) }
+    const oc = 'EST' + hoje.slice(2).replace(/-/g, '')
+    await preencher('#oc', oc, 'ordem de compra')
+    const texto = await enviarPedido()
+    pusNoCarrinho = false
+    const numero = (texto.match(/ID do pedido\s*:?\s*(\d{5,})/i) || texto.match(/pedido[^0-9]{0,40}(\d{5,})/i) || [])[1] || await consultarPorOC(oc)
+    await salvarEstoque(token, id, { situacao: numero ? 'AGUARDANDO' : 'ERRO', braslab_pedido: numero || null, itens: pedidos,
+      mensagem: (numero ? '' : 'CLIQUEI EM ENVIAR MAS NÃO ACHEI O NÚMERO — CONFIRA NO PORTAL (OC ' + oc + '). ') + passos.join(' | ').slice(0, 7000), prints: JSON.stringify(prints) })
+    return { status: 200, corpo: { estoque: numero ? 'enviado' : 'sem número', id, pedido: numero } }
+  } catch (e) {
+    await foto('erro estoque')
+    if (pusNoCarrinho) await esvaziarCarrinho('depois do erro').catch(() => {})
+    await salvarEstoque(token, id, { situacao: 'ERRO', mensagem: String(e.message).slice(0, 300) + ' | ' + passos.join(' | ').slice(0, 7000), prints: JSON.stringify(prints) }).catch(() => {})
+    return { status: 200, corpo: { estoque: 'erro', erro: e.message } }
+  } finally { liberaCarrinho = false }
+}
+
 // ---------- principal ----------
 async function principal(token) {
   const ok = await adm('rpc/robo_lente_token_ok', { method: 'POST', body: JSON.stringify({ p: token || '' }) })
@@ -886,7 +940,7 @@ async function principal(token) {
 export default async function handler(req, res) {
   const token = req.headers['x-robo-token'] || (req.query && req.query.t)
   try {
-    const r = await principal(token)
+    const r = (req.query && req.query.estoque) ? await principalEstoque(token) : await principal(token)
     res.status(r.status).json(r.corpo)
   } catch (e) {
     console.error('Falha geral:', e.message)
