@@ -50,6 +50,8 @@ const rede = []        // requisições que não são GET (para mapear o portal)
 const bloqueadas = []
 const PERIGO = /(enviar|gravar|salvar|finaliz|confirmar|incluirpedido|novopedido|cadastrarpedido|carrinho|adicionar|addcart|cart)/i
 let modoEnvio = false
+let liberaCarrinho = false
+let pusNoCarrinho = false
 
 async function abrir() {
   const exe = await chromiumBin.executablePath()   // extrai o Chromium e as bibliotecas em /tmp
@@ -64,7 +66,11 @@ async function abrir() {
     if (m !== 'GET') {
       rede.push(`${m} ${caminho}`)
       // no modo TESTE nada que pareça gravar pedido sai do navegador
-      if (!modoEnvio && PERIGO.test(caminho) && !/auth|login/i.test(caminho)) { bloqueadas.push(`${m} ${caminho}`); return route.abort() }
+      if (!modoEnvio && PERIGO.test(caminho) && !/auth|login/i.test(caminho)) {
+        // teste das prontas: deixa mexer no carrinho (pôr e tirar), mas nunca finalizar pedido
+        const soCarrinho = liberaCarrinho && /(carrinho|cart|adicionar|remov|exclu|limpar)/i.test(caminho) && !/(finaliz|enviar|confirmar|novopedido|cadastrarpedido|incluirpedido|gravarpedido)/i.test(caminho)
+        if (!soCarrinho) { bloqueadas.push(`${m} ${caminho}`); return route.abort() }
+      }
     }
     return route.continue()
   })
@@ -177,76 +183,173 @@ function escolherPronta(p, R) {
   if (!tipo) return null
   return (R.prontas || []).find((r) => r.tipo === tipo && String(r.tratamento || '').toUpperCase() === trat && (!r.indice || String(r.indice) === idx)) || null
 }
-// grau de cada olho para a pronta: cilíndrico sempre negativo (transposição); visão simples só com adição = óculos de perto
+// grau de cada olho para a pronta. Visão simples: a OS do PDV diz se é para LONGE ou PERTO (visao_simples_para).
+// PERTO usa o esférico de perto; LONGE o de longe. Cilíndrico sempre negativo (transposição).
 function grausPronta(p, multifocal) {
   const rx = p.receita || []
-  const soPerto = !multifocal && rx.every((x) => x.esf == null && !Number(x.cil)) && rx.some((x) => Number(x.ad))
+  const para = String((p.pdv || {}).visao_simples_para || '').toUpperCase()
+  const semLonge = rx.every((x) => x.esf == null && !Number(x.cil))
+  const perto = !multifocal && (para === 'PERTO' || (!para && semLonge && rx.some((x) => x.esf_perto != null || Number(x.ad))))
   return ['OD', 'OE'].map((o) => {
     const x = rx.find((y) => y.olho === o) || {}
     let esf = Number(x.esf || 0), cil = Number(x.cil || 0)
-    if (soPerto) esf = Number(x.ad || 0)
+    if (perto) esf = x.esf_perto != null && x.esf_perto !== '' ? Number(x.esf_perto) : Number(x.esf || 0) + Number(x.ad || 0)
     if (cil > 0) { esf = esf + cil; cil = -cil }
-    return { olho: o, esf, cil, ad: multifocal ? Number(x.ad || 0) : null, perto: soPerto }
+    return { olho: o, esf: Math.round(esf * 100) / 100, cil: Math.round(cil * 100) / 100, ad: multifocal ? Number(x.ad || 0) : null, perto }
   })
 }
+// versão da lente para cilíndrico alto: "... ACIMA DE 200", "... CIL. ACIMA 2.00", "... CIL. ACIMA 4.00"
+function varianteCil(base, nomes, cilMax) {
+  const b = norm(base)
+  const lim = (n) => { const r = n.slice(b.length).trim(); const m = r.match(/^(CIL\.?\s*)?ACIMA\s*(DE\s*)?(\d)[.,]?(\d\d)$/); return m ? Number(m[3] + '.' + m[4]) : null }
+  const ops = [...new Set(nomes.map(norm))].filter((n) => n.startsWith(b + ' ')).map((n) => ({ n, lim: lim(n) })).filter((x) => x.lim != null && cilMax > x.lim)
+  ops.sort((a, c) => c.lim - a.lim)
+  return ops[0] ? ops[0].n : null
+}
 async function fazerPronta(p, R, regra) {
-  // prontas ainda em teste: bloqueia tudo que pareça gravar (carrinho/pedido) mesmo com o envio do multifocal ligado
-  const envioAntes = modoEnvio; modoEnvio = false
-  try { return await fazerProntaTeste(p, R, regra) } finally { modoEnvio = envioAntes }
+  // prontas ainda em teste: só consulta e mexe no carrinho; nunca finaliza pedido
+  const envioAntes = modoEnvio; modoEnvio = false; liberaCarrinho = true
+  pusNoCarrinho = false
+  try { return await fazerProntaTeste(p, R, regra) }
+  catch (e) {
+    // se o robô já tinha posto algo no carrinho, tira antes de sair
+    if (pusNoCarrinho) { const ok = await esvaziarCarrinho('depois do erro').catch(() => false); await foto('carrinho depois do erro'); if (!ok) e.message = 'CARRINHO DA BRASLAB FICOU COM ITENS DO TESTE — esvazie no portal. ' + e.message }
+    throw e
+  } finally { modoEnvio = envioAntes; liberaCarrinho = false }
+}
+const txt = async (n) => (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, n)
+// lê "QTDE. DE ITENS" do carrinho no topo
+async function qtdCarrinho() {
+  const t = await txt(3000); const m = t.match(/SEU CARRINHO\s+QTDE\.? DE ITENS\s+([\d.,]+)/i) || t.match(/([\d.,]+)\s*QTDE\.? DE ITENS/i)
+  return m ? Number(m[1].replace(/\./g, '').replace(',', '.')) : null
+}
+// html enxuto de um pedaço da tela (para mapear)
+async function htmlDe(seletor, n = 2500) {
+  return page.evaluate(({ seletor, n }) => { const e = document.querySelector(seletor); if (!e) return ''
+    return e.outerHTML.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/\s+/g, ' ').slice(0, n) }, { seletor, n }).catch(() => '')
+}
+// tira tudo do carrinho da loja (só se o robô colocou algo ou se sobrou de um teste)
+async function esvaziarCarrinho(onde) {
+  for (let i = 0; i < 6; i++) {
+    const q = await qtdCarrinho()
+    if (!q) { anota(`carrinho (${onde}): vazio`); return true }
+    const r = await page.evaluate(() => {
+      const vis = (e) => e.offsetParent !== null
+      const els = [...document.querySelectorAll('a,button,i,span')].filter(vis).filter((e) => /remover|excluir|limpar|esvaziar|lixeira/i.test((e.textContent || '') + ' ' + (e.title || '') + ' ' + (e.getAttribute('aria-label') || '')) || /trash|lixo|delete|remove/i.test(e.className || ''))
+      const el = els.find((e) => /limpar|esvaziar/i.test(e.textContent || '')) || els[0]
+      if (!el) return 'nenhum botão de remover'
+      const c = el.closest('a,button') || el; c.click(); return 'cliquei ' + (c.textContent || c.className || c.tagName).replace(/\s+/g, ' ').trim().slice(0, 40)
+    }).catch((x) => 'erro ' + x.message)
+    anota(`esvaziar carrinho (${onde}, ${q} itens): ${r}`)
+    await page.waitForTimeout(2000); await fecharAlerta('esvaziar'); await page.waitForTimeout(2000)
+    if (/nenhum botão/.test(r)) {
+      // abre o carrinho e tenta lá dentro
+      const c = page.getByText(/SEU CARRINHO/i).first()
+      if (await c.count()) { await c.click().catch(() => {}); await page.waitForTimeout(3000); anota('abriu o carrinho para esvaziar: ' + new URL(page.url()).pathname) }
+      else return false
+    }
+  }
+  const q = await qtdCarrinho(); anota(`carrinho (${onde}) depois de esvaziar: ${q}`); return !q
 }
 async function fazerProntaTeste(p, R, regra) {
   const multifocal = regra.tipo !== 'VISÃO SIMPLES'
   const graus = grausPronta(p, multifocal)
-  anota(`LENTES PRONTAS · regra ${regra.tipo} ${regra.indice || ''} ${regra.tratamento} → ${regra.produto} · modo ${String(R.prontas_modo || 'TESTE')}`)
-  anota('graus: ' + graus.map((g) => `${g.olho} esf ${grau(g.esf)} cil ${grau(g.cil)}${g.ad ? ' ad ' + grau(g.ad) : ''}${g.perto ? ' (PERTO: esf = adição)' : ''}`).join(' · '))
+  const cilMax = Math.max(...graus.map((g) => Math.abs(g.cil)))
+  const para = (p.pdv || {}).visao_simples_para
+  anota(`LENTES PRONTAS · regra ${regra.tipo} ${regra.indice || ''} ${regra.tratamento} → ${regra.produto} · modo ${String(R.prontas_modo || 'TESTE')}${para ? ' · OS do PDV: visão simples para ' + para : ''}`)
+  anota('graus: ' + graus.map((g) => `${g.olho} esf ${grau(g.esf)} cil ${grau(g.cil)}${g.ad ? ' ad ' + grau(g.ad) : ''}`).join(' · ') + (graus[0].perto ? ' (PERTO)' : ' (LONGE)'))
   await entrar()
   const existente = await consultarPorOC(p.os)
   if (existente) anota('ATENÇÃO: já existe pedido na Braslab com esta OS')
   await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' })
   await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
-  const menu = page.locator('a', { hasText: /^\s*Lentes\s*prontas/i }).first()
-  if (await menu.count()) { await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForTimeout(4000) }
-  else anota('menu Lentes prontas não encontrado')
-  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
-  const txt = async (n) => (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, n)
-  anota('tela de prontas: ' + new URL(page.url()).pathname + ' · ' + (await txt(700)))
+  const qIni = await qtdCarrinho()
+  anota(`carrinho da loja antes de começar: ${qIni}`)
+  if (qIni) throw new Error(`O carrinho da Braslab já tem ${qIni} item(ns) de outra pessoa/teste. O robô não mexe: esvazie ou finalize no portal e coloque de novo na fila.`)
+  const abrirProntas = async () => {
+    const menu = page.locator('a', { hasText: /^\s*Lentes\s*prontas/i }).first()
+    if (await menu.count()) { await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForTimeout(4000) }
+    else anota('menu Lentes prontas não encontrado')
+    await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
+  }
+  await abrirProntas()
   await foto('P1 Lentes prontas')
-  const inv1 = await inventario()
-  // busca o produto pelo nome
-  const busca = page.locator('input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
+  const busca = page.locator('#TermoPesquisa, input[type=search], input[placeholder*="esquis" i]').first()
   const termo = multifocal ? 'MULTI' : regra.produto
   if (await busca.count()) { await busca.fill(termo).catch(() => {}); await busca.press('Enter').catch(() => {}); await page.waitForTimeout(4000); anota('buscou: ' + termo) }
   else anota('campo de busca não encontrado na tela de prontas')
-  await foto('P2 Busca')
-  const cards = await page.evaluate(() => [...document.querySelectorAll('a,button,div,span,h5,h6,p')].filter((e) => e.offsetParent && e.childElementCount === 0 && /C\.?O\.?|MULTI|LINCE|R\$/i.test(e.textContent || '')).map((e) => e.textContent.replace(/\s+/g, ' ').trim()).filter((t) => t.length > 3 && t.length < 90).slice(0, 60)).catch(() => [])
-  anota('itens na tela: ' + [...new Set(cards)].join(' | '))
-  // abre o produto que bate com a regra
-  const alvo = norm(regra.produto)
+  const nomes = await page.evaluate(() => [...document.querySelectorAll('a,button,div,span,h5,h6,p')].filter((e) => e.offsetParent && e.childElementCount === 0 && /C\.?O\.?|MULTI/i.test(e.textContent || '')).map((e) => e.textContent.replace(/\s+/g, ' ').trim()).filter((t) => t.length > 3 && t.length < 90)).catch(() => [])
+  anota('produtos na tela: ' + [...new Set(nomes)].join(' | '))
+  let produto = norm(regra.produto)
+  if (cilMax > 2) {
+    const v = varianteCil(regra.produto, nomes, cilMax)
+    if (!v) throw new Error(`Cilíndrico ${grau(-cilMax)} pede a versão "ACIMA DE 2.00" de ${regra.produto}, mas ela não apareceu na Braslab.`)
+    produto = v; anota(`cilíndrico acima de -2,00 → usa ${v}`)
+  }
   const abriu = await page.evaluate((alvo) => {
     const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
-    const els = [...document.querySelectorAll('a,button,div,h5,h6,span,p')].filter((e) => e.offsetParent && n(e.textContent) === alvo)
-    const el = els[0]; if (!el) return 'não achei "' + alvo + '"'
-    const clic = el.closest('a,button,[onclick],.card') || el; clic.click(); return 'cliquei em ' + clic.tagName
-  }, alvo).catch((x) => 'erro ' + x.message)
-  anota('abrir produto: ' + abriu)
-  await page.waitForTimeout(4000)
-  await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
-  anota('tela do produto: ' + new URL(page.url()).pathname + ' · ' + (await txt(900)))
-  await foto('P3 Produto')
-  const inv3 = await inventario()
-  // tenta preencher o grau do OD e pesquisar a disponibilidade (só consulta; não põe no carrinho)
-  const g = graus[0]
-  const campo = async (re) => page.evaluate((src) => { const re = new RegExp(src, 'i'); const l = [...document.querySelectorAll('label')].find((x) => re.test(x.textContent)); const i = l && (document.getElementById(l.htmlFor) || l.parentElement.querySelector('input,select')); return i ? (i.id ? '#' + i.id : null) : null }, re).catch(() => null)
-  const cEsf = await campo('esf'), cCil = await campo('cil'), cAd = await campo('adi')
-  anota(`campos de grau: esf=${cEsf} cil=${cCil} ad=${cAd}`)
-  if (cEsf) await preencher(cEsf, grau(g.esf), 'esférico pronta')
-  if (cCil) await preencher(cCil, grau(g.cil), 'cilíndrico pronta')
-  if (cAd && g.ad) await preencher(cAd, grau(g.ad), 'adição pronta')
-  const pesq = page.getByText(/PESQUISAR PRODUTOS/i).first()
-  if (await pesq.count()) { await pesq.click().catch(() => {}); await page.waitForTimeout(5000); anota('clicou PESQUISAR PRODUTOS') }
-  anota('resultado: ' + (await txt(1500)))
-  await foto('P4 Disponibilidade')
-  return { situacao: 'SIMULADO', relatorio: { passos: [...passos], rede: [...rede], bloqueadas: [...bloqueadas], campos: { prontas: inv1, produto: inv3 } } }
+    const el = [...document.querySelectorAll('a,button,div,h5,h6,span,p')].filter((e) => e.offsetParent && n(e.textContent) === alvo)[0]
+    if (!el) return 'não achei "' + alvo + '"'
+    const c = el.closest('a,button,[onclick],.card') || el; c.click(); return 'ok'
+  }, produto).catch((x) => 'erro ' + x.message)
+  anota(`abrir ${produto}: ${abriu}`)
+  if (abriu !== 'ok') throw new Error(`Produto ${produto} não encontrado nas Lentes prontas.`)
+  await page.waitForTimeout(4000); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+  anota('tela do produto: ' + new URL(page.url()).pathname)
+  // um par: mesmo grau nos dois olhos = 1 linha com 1,00 PR; graus diferentes = 0,50 PR em cada
+  const iguais = graus[0].esf === graus[1].esf && graus[0].cil === graus[1].cil
+  const lotes = iguais ? [{ olhos: 'OD+OE', g: graus[0], qtd: 1 }] : graus.map((g) => ({ olhos: g.olho, g, qtd: 0.5 }))
+  let k = 0
+  for (const l of lotes) {
+    k++
+    await preencher('#PedidoAtacado_Esferico', grau(l.g.esf), 'esférico')
+    await preencher('#PedidoAtacado_Cilindrico', l.g.cil ? grau(l.g.cil) : '', 'cilíndrico')
+    if (!l.g.cil) await page.locator('#PedidoAtacado_Cilindrico').fill('').catch(() => {})
+    const pesq = page.getByText(/PESQUISAR PRODUTOS/i).first()
+    await pesq.click().catch(() => {}); await page.waitForTimeout(5000)
+    const tab = await htmlDe('table:has(th), .resultado, #ResultadoPesquisa', 3000)
+    anota(`${l.olhos}: resultado (html) ${tab}`)
+    // marca a linha do resultado e ajusta a quantidade
+    const r = await page.evaluate((qtd) => {
+      const vis = (e) => e.offsetParent !== null
+      const tabela = [...document.querySelectorAll('table')].filter(vis).find((t) => /DESCRI/i.test(t.innerText) && /QTDE/i.test(t.innerText))
+      if (!tabela) return { ok: false, msg: 'tabela de resultado não achada' }
+      const linhas = [...tabela.querySelectorAll('tbody tr')].filter((tr) => tr.querySelector('td'))
+      if (linhas.length !== 1) return { ok: false, msg: `resultado com ${linhas.length} linhas: ` + linhas.map((x) => x.innerText.replace(/\s+/g, ' ').slice(0, 60)).join(' | ') }
+      const tr = linhas[0], desc = tr.innerText.replace(/\s+/g, ' ').trim()
+      const ck = tr.querySelector('input[type=checkbox]'); if (ck && !ck.checked) ck.click()
+      const q = [...tr.querySelectorAll('input')].find((i) => i.type !== 'checkbox' && i.type !== 'hidden')
+      const v = qtd.toFixed(2).replace('.', ',')
+      if (q) { q.focus(); q.value = v; ['input', 'change', 'keyup', 'blur'].forEach((ev) => q.dispatchEvent(new Event(ev, { bubbles: true }))) }
+      return { ok: true, desc, checkbox: !!ck, qtdCampo: q ? (q.id || q.name || 'sem id') + '=' + q.value : 'sem campo de qtde' }
+    }, l.qtd).catch((x) => ({ ok: false, msg: 'erro ' + x.message }))
+    anota(`${l.olhos}: linha ${JSON.stringify(r)}`)
+    await foto(`P${2 + k} Resultado ${l.olhos}`)
+    if (!r.ok) throw new Error(`Lente pronta ${l.olhos} ${grau(l.g.esf)} ${grau(l.g.cil)}: ${r.msg}`)
+    // botão de colocar no carrinho
+    const botoes = await page.evaluate(() => [...document.querySelectorAll('button,a,input[type=button],input[type=submit]')].filter((e) => e.offsetParent).map((e) => (e.innerText || e.value || '').replace(/\s+/g, ' ').trim()).filter((t) => t && t.length < 40)).catch(() => [])
+    anota('botões na tela: ' + [...new Set(botoes)].join(' | '))
+    const add = page.locator('button,a,input[type=button],input[type=submit]').filter({ hasText: /adicionar|carrinho|incluir/i }).filter({ hasNotText: /finaliz|enviar|seu carrinho/i }).first()
+    if (!(await add.count())) throw new Error('Botão de adicionar ao carrinho não encontrado (ver "botões na tela").')
+    anota('clica: ' + (await add.innerText().catch(() => '')).replace(/\s+/g, ' ').trim())
+    pusNoCarrinho = true
+    await add.click().catch(() => add.evaluate((e) => e.click()))
+    await page.waitForTimeout(4000); await fecharAlerta('adicionar')
+    anota(`carrinho depois de ${l.olhos}: ${await qtdCarrinho()}`)
+  }
+  await foto('P5 Carrinho com o par')
+  // abre o carrinho e mapeia a finalização, SEM finalizar
+  const car = page.getByText(/SEU CARRINHO/i).first()
+  if (await car.count()) { await car.click().catch(() => {}); await page.waitForTimeout(4000); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {}) }
+  anota('tela do carrinho: ' + new URL(page.url()).pathname + ' · ' + (await txt(1800)))
+  await foto('P6 Tela do carrinho (sem finalizar)')
+  const invCar = await inventario()
+  const botoesCar = await page.evaluate(() => [...document.querySelectorAll('button,a,input[type=button],input[type=submit]')].filter((e) => e.offsetParent).map((e) => (e.innerText || e.value || '').replace(/\s+/g, ' ').trim()).filter((t) => t && t.length < 40)).catch(() => [])
+  anota('botões no carrinho: ' + [...new Set(botoesCar)].join(' | '))
+  const vazio = await esvaziarCarrinho('fim do teste')
+  await foto('P7 Carrinho esvaziado')
+  if (!vazio) throw Object.assign(new Error('ATENÇÃO: o robô pôs o par no carrinho da Braslab e NÃO conseguiu esvaziar. Esvazie no portal.'), { relatorio: { passos } })
+  return { situacao: 'SIMULADO', relatorio: { passos: [...passos], rede: [...rede], bloqueadas: [...bloqueadas], campos: { carrinho: invCar } } }
 }
 
 // procura na Consulta rápida da Braslab um pedido com esta ordem de compra (nº da OS); devolve o ID do pedido ou null
