@@ -95,11 +95,9 @@ dialog::backdrop{background:rgba(15,15,15,.5)}
 
 <section id="telaLogin" class="login" aria-labelledby="tl">
   <h1 id="tl" style="font-size:20px">Pedidos de lente</h1>
-  <p class="muted" style="margin:0">ÓTICAS IDEALIZE · SÃO VICENTE · MESMO USUÁRIO E SENHA DO SISTEMA ADM</p>
-  <div class="fld"><label for="lu">USUÁRIO</label><input id="lu" autocomplete="username" style="text-transform:none"></div>
-  <div class="fld"><label for="lp">SENHA</label><input id="lp" type="password" autocomplete="current-password" style="text-transform:none"></div>
+  <p class="muted" style="margin:0" id="lmsg">CONECTANDO AO CENTRAL IDEALIZE…</p>
   <div class="erro" id="le" role="alert"></div>
-  <button class="btn pri" id="lb" type="button">ENTRAR</button>
+  <a class="btn pri hide" id="lcentral" href="https://central.oticasidealize.online" target="_top" rel="noopener" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none">ABRIR O CENTRAL IDEALIZE</a>
 </section>
 
 <div id="app" class="hide">
@@ -165,6 +163,12 @@ dialog::backdrop{background:rgba(15,15,15,.5)}
       <div class="rodape"><span class="muted" id="rInfo"></span><button type="button" class="btn pri" id="rSalvar">SALVAR REGRAS</button></div>
     </section>
     <section class="card">
+      <h2 style="font-size:20px">PERFIS DE ACESSO</h2>
+      <p class="muted" style="margin:0">QUEM ENTRA É LIBERADO NA GESTÃO DE ACESSOS DO CENTRAL. AQUI VOCÊ DEFINE O PERFIL: QUEM NÃO ESTIVER NA LISTA ENTRA COMO CONFERÊNCIA.</p>
+      <div class="ovf"><table class="rx"><thead><tr><th style="text-align:left">E-MAIL DO CENTRAL</th><th style="text-align:left">NOME</th><th>PERFIL</th><th></th></tr></thead><tbody id="pfLinhas"></tbody></table></div>
+      <div class="rodape"><span class="muted">DIRETOR: APROVA, VÊ PRODUTO E VALOR DA BRASLAB, CADASTROS E ROBÔ. CONFERÊNCIA: CONFERE GRAU E PREENCHE A ARMAÇÃO.</span><button type="button" class="btn" id="pfNovo">+ PESSOA</button></div>
+    </section>
+    <section class="card">
       <h2 style="font-size:20px">IMAGENS DOS MODELOS DE ARMAÇÃO</h2>
       <p class="muted" style="margin:0">IMAGENS COPIADAS DO PORTAL DA BRASLAB. SE O LABORATÓRIO MUDAR ALGUMA, TROQUE AQUI (PNG OU JPG ATÉ 250 KB).</p>
       <div class="modelos" id="imgLista"></div>
@@ -224,40 +228,45 @@ async function api(path,opt={}){
   const t=await r.text();return t?JSON.parse(t):null;
 }
 
-// ── LOGIN (mesma tabela e mesma senha do Sistema ADM) ─────────────────────
-const hex=b=>Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('');
-const deHex=s=>{const a=new Uint8Array(s.length/2);for(let i=0;i<a.length;i++)a[i]=parseInt(s.substr(i*2,2),16);return a;};
-async function hashSenha(senha,sal){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(senha),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:deHex(sal),iterations:150000,hash:'SHA-256'},k,256));}
-async function buscarUsuario(u){
-  const l=await api('usuarios?usuario=eq.'+encodeURIComponent(u));
-  return (l||[]).find(x=>x.unidade===UNIDADE)||(l||[]).find(x=>x.global&&['supervisor','diretor'].includes(x.perfil));
-}
-async function entrar(){
-  const u=$('#lu').value.trim().toLowerCase(),p=$('#lp').value;$('#le').textContent='';
-  if(!u||!p){$('#le').textContent='PREENCHA USUÁRIO E SENHA.';return;}
-  $('#lb').disabled=true;
+// ── ENTRADA PELO CENTRAL IDEALIZE (sem login próprio) ─────────────────────
+// O Central abre esta tela num quadro, entrega o token da pessoa e diz se ela tem acesso a "pedidos_lente".
+// O perfil (conferência ou diretor) vem da lista "Perfis" em Cadastros.
+const CENTRAL_URL='https://ifqaukdkurkirmahpuky.supabase.co';
+const CENTRAL_CHAVE='sb_publishable_K0XKMUMbZoWD1nP54G8tpA_b3fm5ZUr';
+const CENTRAL_ORIGENS=['https://central.oticasidealize.online','https://central-idealize.vercel.app'];
+const SISTEMA_CENTRAL='pedidos_lente';
+let ORIGEM_CENTRAL=null;
+function semCentral(msg){$('#lmsg').textContent=msg;if(window.parent===window)$('#lcentral').classList.remove('hide');$('#lcentral').dataset.fim='1';}
+async function validarCentral(token){
   try{
-    const reg=await buscarUsuario(u);
-    if(!reg||!reg.ativo||!(await hashSenha(p,reg.salt)===reg.senha_hash)){$('#le').textContent='USUÁRIO OU SENHA INCORRETOS.';return;}
-    if(!PERFIS_OK.includes(reg.perfil)){$('#le').textContent='SEU PERFIL NÃO TEM ACESSO AOS PEDIDOS DE LENTE.';return;}
-    U={u:reg.usuario,n:reg.nome,r:reg.perfil,tk:reg.senha_hash};
-    localStorage.setItem('pl_sessao',JSON.stringify(U));iniciar();
-  }catch(e){$('#le').textContent='NÃO FOI POSSÍVEL ENTRAR AGORA. TENTE DE NOVO.';}
-  finally{$('#lb').disabled=false;}
+    const r=await fetch(CENTRAL_URL+'/rest/v1/rpc/central_validar',{method:'POST',headers:{apikey:CENTRAL_CHAVE,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({p_sistema:SISTEMA_CENTRAL})});
+    if(!r.ok)throw 0;
+    const v=((await r.json())||[])[0];
+    if(!v||!v.liberado){semCentral('VOCÊ NÃO TEM ACESSO AOS PEDIDOS DE LENTE. PEÇA A LIBERAÇÃO NA GESTÃO DE ACESSOS DO CENTRAL.');return;}
+    const email=String(v.email||'').toLowerCase();
+    const p=((await api('pedidos_lente_perfis?select=perfil,nome&email=eq.'+encodeURIComponent(email)))||[])[0];
+    U={u:email,n:(p&&p.nome)||v.nome||email,r:p&&p.perfil==='DIRETOR'?'diretor':'adm'};
+    iniciar();
+  }catch(e){semCentral('NÃO FOI POSSÍVEL CONFIRMAR SEU ACESSO NO CENTRAL. FECHE E ABRA DE NOVO.');}
 }
-async function retomar(){
-  try{const s=JSON.parse(localStorage.getItem('pl_sessao')||'null');if(!s)return;
-    const reg=await buscarUsuario(s.u);
-    if(reg&&reg.ativo&&reg.senha_hash===s.tk&&PERFIS_OK.includes(reg.perfil)){U={u:reg.usuario,n:reg.nome,r:reg.perfil,tk:reg.senha_hash};iniciar();}
-    else localStorage.removeItem('pl_sessao');
-  }catch(e){}
+function retomar(){
+  if(window.parent===window){semCentral('ESTA TELA AGORA ABRE SOMENTE PELO CENTRAL IDEALIZE.');return;}
+  $('#sair').classList.add('hide'); // dentro do Central, quem sai é o próprio Central
+  window.addEventListener('message',e=>{
+    if(!CENTRAL_ORIGENS.includes(e.origin))return;
+    if(e.data?.tipo==='central:token'&&e.data.token&&!U){ORIGEM_CENTRAL=e.origin;validarCentral(e.data.token);}
+    if(e.data?.tipo==='central:sair'){U=null;location.reload();}
+  });
+  CENTRAL_ORIGENS.forEach(o=>{try{window.parent.postMessage({tipo:'central:pronto'},o);}catch(x){}});
+  setTimeout(()=>{if(!U&&!$('#lcentral').dataset.fim)semCentral('O CENTRAL NÃO RESPONDEU. FECHE E ABRA DE NOVO.');},10000);
+  // uso desta tela conta como atividade no Central (evita a saída automática por inatividade)
+  let ult=0;['mousedown','keydown','touchstart','scroll'].forEach(ev=>window.addEventListener(ev,()=>{const t=Date.now();if(ORIGEM_CENTRAL&&t-ult>15000){ult=t;window.parent.postMessage({tipo:'central:atividade'},ORIGEM_CENTRAL);}},{passive:true}));
 }
-$('#lb').onclick=entrar;$('#lp').addEventListener('keydown',e=>{if(e.key==='Enter')entrar();});
-$('#sair').onclick=()=>{localStorage.removeItem('pl_sessao');location.reload();};
+$('#sair').onclick=()=>{if(ORIGEM_CENTRAL)window.parent.postMessage({tipo:'central:sair-pedido'},ORIGEM_CENTRAL);};
 
 function iniciar(){
   $('#telaLogin').classList.add('hide');$('#app').classList.remove('hide');
-  $('#quem').textContent=(U.n||U.u).toUpperCase()+' · '+U.r.toUpperCase()+' · SÃO VICENTE';
+  $('#quem').textContent=(U.n||U.u).toUpperCase()+' · '+(U.r==='diretor'?'DIRETOR':'CONFERÊNCIA')+' · SÃO VICENTE';
   document.querySelectorAll('nav.abas button').forEach(b=>b.onclick=()=>abrirAba(b.dataset.aba));
   if(!APROVA.includes(U.r))$('nav.abas').classList.add('hide');
   $('#recarregar').onclick=()=>carregar(true);$('#busca').oninput=desenharLista;
@@ -565,8 +574,27 @@ async function salvarRegras(){
       {chave:'multifocal_prioridade',valor:multi,atualizado_por:quem},{chave:'servico_antirreflexo',valor:ar,atualizado_por:quem},{chave:'antirreflexo_identifica',valor:arid,atualizado_por:quem}])});
     toast('REGRAS SALVAS');carregarRegras();}catch(e){toast('NÃO FOI POSSÍVEL SALVAR AS REGRAS.');}
 }
+function linhaPf(p){return `<tr><td><input data-k="email" value="${esc(p.email||'')}" style="text-transform:none" ${p.email?'readonly':''} aria-label="E-mail"></td>
+  <td><input data-k="nome" value="${esc(p.nome||'')}" aria-label="Nome"></td>
+  <td><select data-k="perfil" aria-label="Perfil"><option value="CONFERENCIA" ${p.perfil!=='DIRETOR'?'selected':''}>CONFERÊNCIA</option><option value="DIRETOR" ${p.perfil==='DIRETOR'?'selected':''}>DIRETOR</option></select></td>
+  <td><button type="button" class="btn min pri" data-pfsalvar>SALVAR</button></td></tr>`;}
+async function carregarPerfis(){
+  let l=[];try{l=await api('pedidos_lente_perfis?select=email,nome,perfil&order=nome.asc');}catch(e){}
+  $('#pfLinhas').innerHTML=(l||[]).map(linhaPf).join('');ligarPf();
+}
+function ligarPf(){
+  document.querySelectorAll('[data-pfsalvar]').forEach(b=>b.onclick=async()=>{
+    const tr=b.closest('tr'),g=k=>tr.querySelector(`[data-k="${k}"]`).value.trim();
+    const row={email:g('email').toLowerCase(),nome:up(g('nome')),perfil:g('perfil'),atualizado_por:(U.n||U.u).toUpperCase()};
+    if(!/^\S+@\S+\.\S+$/.test(row.email)){toast('INFORME O E-MAIL DO CENTRAL.');return;}
+    if(row.email===U.u&&row.perfil!=='DIRETOR'){toast('VOCÊ NÃO PODE TIRAR O SEU PRÓPRIO PERFIL DE DIRETOR.');return;}
+    try{await api('pedidos_lente_perfis?on_conflict=email',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify([row])});toast('PERFIL SALVO');carregarPerfis();}
+    catch(e){toast('NÃO FOI POSSÍVEL SALVAR O PERFIL.');}
+  });
+}
+$('#pfNovo').onclick=()=>{$('#pfLinhas').insertAdjacentHTML('beforeend',linhaPf({perfil:'CONFERENCIA'}));ligarPf();};
 async function carregarEq(){
-  desenharImgs();carregarRegras();
+  desenharImgs();carregarRegras();carregarPerfis();
   $('#rSalvar').onclick=salvarRegras;
   $('#rlNova').onclick=()=>{RL=lerRl();RL.push({tipo:'VISÃO SIMPLES'});desenharRl();};
   $('#gSalvar').onclick=()=>gravarRegra('grau_armacao',{esf_acima:num($('#gEsf').value),cil_acima:num($('#gCil').value),indice_grau_alto:up($('#gIdx').value),zilo_esf_167:num($('#gZilo').value),multifocal_zilo_indice:up($('#gMultiZilo').value),multifocal_metal_indice:up($('#gMultiMetal').value),armacao_poli:linhas($('#gPoli').value)},'GRAU E ARMAÇÃO SALVOS');['#rMulti','#rAR','#rARid'].forEach(id=>$(id).disabled=!APROVA.includes(U.r));
