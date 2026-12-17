@@ -135,7 +135,7 @@ dialog::backdrop{background:rgba(15,15,15,.5)}
     <section class="card">
       <h2 style="font-size:20px">REGRAS DE LENTE · O QUE VEM NA OS → O QUE PEDIR NA BRASLAB</h2>
       <p class="muted" style="margin:0">O ROBÔ OLHA TIPO + ÍNDICE + TRATAMENTO DA LENTE VENDIDA E PEDE O PRODUTO DA LINHA. VALE ANTES DA EQUIVALÊNCIA POR NOME.</p>
-      <div class="ovf"><table class="eq"><thead><tr><th>TIPO NA OS</th><th style="width:90px">ÍNDICE</th><th>TRATAMENTO</th><th>PRODUTO BRASLAB</th><th>SERVIÇO</th><th style="width:110px"></th></tr></thead><tbody id="rlLinhas"></tbody></table></div>
+      <div class="ovf"><table class="eq"><thead><tr><th>TIPO NA OS</th><th style="width:90px">ÍNDICE</th><th>TRATAMENTO</th><th>PRODUTO BRASLAB</th><th>OUTRAS OPÇÕES · O ROBÔ PEDE A MAIS BARATA (SEPARE POR ;)</th><th>SERVIÇO</th><th style="width:110px"></th></tr></thead><tbody id="rlLinhas"></tbody></table></div>
       <div><button class="btn" type="button" id="rlNova">+ NOVA REGRA</button></div>
     </section>
     <section class="card">
@@ -439,11 +439,11 @@ function regraDe(p){
   if(tipo!=='MULTIFOCAL')return null;
   // exceções: armação poli e grau alto (Cadastros → Grau e armação) ficam para escolha manual
   const G=REGRAS.grau_armacao||{},rx=p.receita||[];
-  if(p.arm_tipo&&(G.armacao_poli||[]).map(x=>String(x).toUpperCase()).includes(String(p.arm_tipo).toUpperCase()))return null;
+  if(idx!=='1.59'&&p.arm_tipo&&(G.armacao_poli||[]).map(x=>String(x).toUpperCase()).includes(String(p.arm_tipo).toUpperCase()))return null;
   if(G.esf_acima!=null&&rx.some(x=>Math.abs(Number(x.esf||0))>Number(G.esf_acima)))return null;
   if(G.cil_acima!=null&&rx.some(x=>Math.abs(Number(x.cil||0))>Number(G.cil_acima)))return null;
   const r=(REGRAS.regras_lente||[]).find(x=>x.tipo===tipo&&String(x.indice)===idx&&String(x.tratamento||'').toUpperCase()===trat);
-  return r?{via:'LENTES + SERVIÇOS',tipo:'MULTIFOCAL',produto:r.produto}:null;
+  return r?{via:'LENTES + SERVIÇOS',tipo:'MULTIFOCAL',produto:(r.candidatas||[]).length?'A MAIS BARATA ENTRE: '+[r.produto,...r.candidatas].join(' · '):r.produto}:null;
 }
 function pendenciasPedido(p){if(regraDe(p))return [];const f=[];if(!p.braslab_tipo)f.push('TIPO NA BRASLAB');if(!p.braslab_produto)f.push('PRODUTO NA BRASLAB');return f;}
 function pendencias(p){
@@ -568,11 +568,12 @@ function linhaRl(r,i){return `<tr data-i="${i}">
   <td><input data-k="indice" value="${esc(r.indice||'')}" aria-label="Índice"></td>
   <td><input data-k="tratamento" value="${esc(r.tratamento||'')}" aria-label="Tratamento" placeholder="EX.: AR, BLUE AR, INCOLOR"></td>
   <td><input data-k="produto" list="${dlId(r.tipo)}" value="${esc(r.produto||'')}" aria-label="Produto Braslab"></td>
+  <td><input data-k="candidatas" value="${esc((r.candidatas||[]).join('; '))}" aria-label="Outras opções" placeholder="EX.: OPT LINCE ONE 1.59 POLI; MULTI C.O. SELECT POLI"></td>
   <td><input data-k="servico" value="${esc(r.servico||'')}" aria-label="Serviço"></td>
   <td><button type="button" class="btn min perigo" data-rm="${i}">REMOVER</button></td></tr>`;}
-function lerRl(){return [...document.querySelectorAll('#rlLinhas tr')].map(tr=>{const g=k=>up(tr.querySelector(`[data-k="${k}"]`).value);return {tipo:g('tipo'),indice:g('indice'),tratamento:g('tratamento'),produto:g('produto'),servico:g('servico')};}).filter(r=>r.indice||r.produto);}
+function lerRl(){return [...document.querySelectorAll('#rlLinhas tr[data-i]')].map(tr=>{const g=k=>up((tr.querySelector(`[data-k="${k}"]`)||{}).value||'');const r={tipo:g('tipo'),indice:g('indice'),tratamento:g('tratamento'),produto:g('produto'),servico:g('servico')};const c=g('candidatas').split(';').map(x=>x.trim()).filter(Boolean);if(c.length)r.candidatas=c;return r;}).filter(r=>r.indice||r.produto);}
 function desenharRl(){
-  $('#rlLinhas').innerHTML=RL.map(linhaRl).join('')+`<tr><td colspan="6"><button type="button" class="btn pri" id="rlSalvar">SALVAR REGRAS DE LENTE</button></td></tr>`;
+  $('#rlLinhas').innerHTML=RL.map(linhaRl).join('')+`<tr><td colspan="7"><button type="button" class="btn pri" id="rlSalvar">SALVAR REGRAS DE LENTE</button></td></tr>`;
   RL.forEach(r=>catalogo(r.tipo));
   document.querySelectorAll('#rlLinhas [data-k="tipo"]').forEach(sel=>sel.onchange=()=>{const inp=sel.closest('tr').querySelector('[data-k="produto"]');inp.setAttribute('list',dlId(sel.value));catalogo(sel.value);});
   document.querySelectorAll('#rlLinhas [data-rm]').forEach(b=>b.onclick=()=>{RL=lerRl();RL.splice(Number(b.dataset.rm),1);desenharRl();});
