@@ -48,7 +48,7 @@ function servicoSugerido(p, R) {
 let navegador, context, page
 const rede = []        // requisições que não são GET (para mapear o portal)
 const bloqueadas = []
-const PERIGO = /(enviar|gravar|salvar|finaliz|confirmar|incluirpedido|novopedido|cadastrarpedido)/i
+const PERIGO = /(enviar|gravar|salvar|finaliz|confirmar|incluirpedido|novopedido|cadastrarpedido|carrinho|adicionar|addcart|cart)/i
 let modoEnvio = false
 
 async function abrir() {
@@ -167,6 +167,88 @@ async function fecharAlerta(onde) {
   if (t) { anota(`aviso do portal (${onde}): ${t}`); await page.locator('.swal2-confirm, .swal-button, .confirm').first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(500) }
 }
 
+// ---------- LENTES PRONTAS (visão simples e multifocal sem cilíndrico) ----------
+// Escolhe a regra de pronta para o pedido (Cadastros → regras "prontas"); null = não vai por pronta
+function escolherPronta(p, R) {
+  const a = (((p.pdv || {}).lentes || [])[0] || {}).atributos || {}
+  const trat = String(a.tratamento || '').toUpperCase(), idx = String(a.indice || '')
+  const semCil = (p.receita || []).every((x) => !Number(x.cil))
+  const tipo = a.categoria === 'multifocal' ? (semCil ? 'MULTIFOCAL SEM CILÍNDRICO' : null) : 'VISÃO SIMPLES'
+  if (!tipo) return null
+  return (R.prontas || []).find((r) => r.tipo === tipo && String(r.tratamento || '').toUpperCase() === trat && (!r.indice || String(r.indice) === idx)) || null
+}
+// grau de cada olho para a pronta: cilíndrico sempre negativo (transposição); visão simples só com adição = óculos de perto
+function grausPronta(p, multifocal) {
+  const rx = p.receita || []
+  const soPerto = !multifocal && rx.every((x) => x.esf == null && !Number(x.cil)) && rx.some((x) => Number(x.ad))
+  return ['OD', 'OE'].map((o) => {
+    const x = rx.find((y) => y.olho === o) || {}
+    let esf = Number(x.esf || 0), cil = Number(x.cil || 0)
+    if (soPerto) esf = Number(x.ad || 0)
+    if (cil > 0) { esf = esf + cil; cil = -cil }
+    return { olho: o, esf, cil, ad: multifocal ? Number(x.ad || 0) : null, perto: soPerto }
+  })
+}
+async function fazerPronta(p, R, regra) {
+  // prontas ainda em teste: bloqueia tudo que pareça gravar (carrinho/pedido) mesmo com o envio do multifocal ligado
+  const envioAntes = modoEnvio; modoEnvio = false
+  try { return await fazerProntaTeste(p, R, regra) } finally { modoEnvio = envioAntes }
+}
+async function fazerProntaTeste(p, R, regra) {
+  const multifocal = regra.tipo !== 'VISÃO SIMPLES'
+  const graus = grausPronta(p, multifocal)
+  anota(`LENTES PRONTAS · regra ${regra.tipo} ${regra.indice || ''} ${regra.tratamento} → ${regra.produto} · modo ${String(R.prontas_modo || 'TESTE')}`)
+  anota('graus: ' + graus.map((g) => `${g.olho} esf ${grau(g.esf)} cil ${grau(g.cil)}${g.ad ? ' ad ' + grau(g.ad) : ''}${g.perto ? ' (PERTO: esf = adição)' : ''}`).join(' · '))
+  await entrar()
+  const existente = await consultarPorOC(p.os)
+  if (existente) anota('ATENÇÃO: já existe pedido na Braslab com esta OS')
+  await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' })
+  await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+  const menu = page.locator('a', { hasText: /^\s*Lentes\s*prontas/i }).first()
+  if (await menu.count()) { await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForTimeout(4000) }
+  else anota('menu Lentes prontas não encontrado')
+  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
+  const txt = async (n) => (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, n)
+  anota('tela de prontas: ' + new URL(page.url()).pathname + ' · ' + (await txt(700)))
+  await foto('P1 Lentes prontas')
+  const inv1 = await inventario()
+  // busca o produto pelo nome
+  const busca = page.locator('input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
+  const termo = multifocal ? 'MULTI' : regra.produto
+  if (await busca.count()) { await busca.fill(termo).catch(() => {}); await busca.press('Enter').catch(() => {}); await page.waitForTimeout(4000); anota('buscou: ' + termo) }
+  else anota('campo de busca não encontrado na tela de prontas')
+  await foto('P2 Busca')
+  const cards = await page.evaluate(() => [...document.querySelectorAll('a,button,div,span,h5,h6,p')].filter((e) => e.offsetParent && e.childElementCount === 0 && /C\.?O\.?|MULTI|LINCE|R\$/i.test(e.textContent || '')).map((e) => e.textContent.replace(/\s+/g, ' ').trim()).filter((t) => t.length > 3 && t.length < 90).slice(0, 60)).catch(() => [])
+  anota('itens na tela: ' + [...new Set(cards)].join(' | '))
+  // abre o produto que bate com a regra
+  const alvo = norm(regra.produto)
+  const abriu = await page.evaluate((alvo) => {
+    const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
+    const els = [...document.querySelectorAll('a,button,div,h5,h6,span,p')].filter((e) => e.offsetParent && n(e.textContent) === alvo)
+    const el = els[0]; if (!el) return 'não achei "' + alvo + '"'
+    const clic = el.closest('a,button,[onclick],.card') || el; clic.click(); return 'cliquei em ' + clic.tagName
+  }, alvo).catch((x) => 'erro ' + x.message)
+  anota('abrir produto: ' + abriu)
+  await page.waitForTimeout(4000)
+  await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+  anota('tela do produto: ' + new URL(page.url()).pathname + ' · ' + (await txt(900)))
+  await foto('P3 Produto')
+  const inv3 = await inventario()
+  // tenta preencher o grau do OD e pesquisar a disponibilidade (só consulta; não põe no carrinho)
+  const g = graus[0]
+  const campo = async (re) => page.evaluate((src) => { const re = new RegExp(src, 'i'); const l = [...document.querySelectorAll('label')].find((x) => re.test(x.textContent)); const i = l && (document.getElementById(l.htmlFor) || l.parentElement.querySelector('input,select')); return i ? (i.id ? '#' + i.id : null) : null }, re).catch(() => null)
+  const cEsf = await campo('esf'), cCil = await campo('cil'), cAd = await campo('adi')
+  anota(`campos de grau: esf=${cEsf} cil=${cCil} ad=${cAd}`)
+  if (cEsf) await preencher(cEsf, grau(g.esf), 'esférico pronta')
+  if (cCil) await preencher(cCil, grau(g.cil), 'cilíndrico pronta')
+  if (cAd && g.ad) await preencher(cAd, grau(g.ad), 'adição pronta')
+  const pesq = page.getByText(/PESQUISAR PRODUTOS/i).first()
+  if (await pesq.count()) { await pesq.click().catch(() => {}); await page.waitForTimeout(5000); anota('clicou PESQUISAR PRODUTOS') }
+  anota('resultado: ' + (await txt(1500)))
+  await foto('P4 Disponibilidade')
+  return { situacao: 'SIMULADO', relatorio: { passos: [...passos], rede: [...rede], bloqueadas: [...bloqueadas], campos: { prontas: inv1, produto: inv3 } } }
+}
+
 // procura na Consulta rápida da Braslab um pedido com esta ordem de compra (nº da OS); devolve o ID do pedido ou null
 async function consultarPorOC(oc) {
   await page.goto(`${BRASLAB}/consultarapida?id=${encodeURIComponent(oc)}`, { waitUntil: 'domcontentloaded' })
@@ -209,11 +291,13 @@ async function enviarPedido() {
 
 async function fazer(p, R) {
   passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0
+  const pronta = escolherPronta(p, R)
+  if (pronta) return fazerPronta(p, R, pronta)
   const rx = (o) => (p.receita || []).find((x) => x.olho === o) || {}
   const tipoCod = TIPO_COD[norm(p.braslab_tipo) === 'VS SURFACADO' ? 'VS SURFAÇADO' : (p.braslab_tipo || '').toUpperCase()]
   if (!p.braslab_produto || !tipoCod) throw new Error('Pedido sem tipo/produto da Braslab.')
   // visão simples vai por "Lentes prontas" (ainda não automatizado): o robô não faz, para não pedir pelo caminho errado
-  if (tipoCod === 'L') throw new Error('VISÃO SIMPLES: vai por Lentes prontas, que o robô ainda não faz. Faça este pedido manualmente e marque como enviado.')
+  if (tipoCod === 'L') throw new Error('VISÃO SIMPLES sem regra de lente pronta para esta lente: o diretor decide (faça manualmente e marque como enviado).')
   const servico = servicoSugerido(p, R)
   anota(`modo ${modoEnvio ? 'ENVIAR' : 'TESTE'} · tipo ${p.braslab_tipo} (${tipoCod}) · produto ${p.braslab_produto} · serviço ${servico || 'nenhum'}`)
 
