@@ -499,6 +499,16 @@ async function fazer(p, R) {
   if (!p.braslab_produto || !tipoCod) throw new Error('Pedido sem tipo/produto da Braslab.')
   // visão simples vai por "Lentes prontas" (ainda não automatizado): o robô não faz, para não pedir pelo caminho errado
   if (tipoCod === 'L') throw new Error('VISÃO SIMPLES sem regra de lente pronta para esta lente: o diretor decide (faça manualmente e marque como enviado).')
+  // medidas da armação que a Braslab recusa: para antes de abrir o portal
+  {
+    const v = (k) => (p[k] == null ? null : Number(p[k])), mva = v('arm_mva'), mha = v('arm_mha'), dma = v('arm_dma'), pt = v('arm_ponte'), e = []
+    ;[['altura', mva], ['horizontal', mha], ['diagonal maior', dma]].forEach(([n, x]) => { if (x == null || x < 25 || x > 80) e.push(n + ' fora de 25 a 80') })
+    if (pt == null || pt < 8 || pt > 30) e.push('ponte fora de 8 a 30')
+    if (mha != null && dma != null && mha > dma) e.push('horizontal maior que a diagonal')
+    if (mva != null && dma != null && mva > dma) e.push('altura maior que a diagonal')
+    if (mva != null && mha != null && mva > mha) e.push('altura maior que a horizontal')
+    if (e.length) throw new Error('Medidas da armação inválidas (altura ' + mva + ', horizontal ' + mha + ', diagonal ' + dma + ', ponte ' + pt + '): ' + e.join(', ') + '. Corrija na conferência e aprove de novo.')
+  }
   const servico = servicoSugerido(p, R)
   anota(`modo ${modoEnvio ? 'ENVIAR' : 'TESTE'} · tipo ${p.braslab_tipo} (${tipoCod}) · produto ${p.braslab_produto} · serviço ${servico || 'nenhum'}`)
 
@@ -606,7 +616,7 @@ async function fazer(p, R) {
   await preencher('#mha', p.arm_mha, 'MHA'); await preencher('#mva', p.arm_mva, 'MVA')
   await preencher('#ponte', p.arm_ponte, 'ponte'); await preencher('#dma', p.arm_dma, 'DMA')
   await preencher('#diametro', p.arm_diametro, 'diâmetro')
-  if (p.arm_situacao) await escolher('situacaoAro', p.arm_situacao === 'USADO' ? 'USADO' : 'NOVO', 'situação do aro')
+  await escolher('situacaoAro', p.arm_situacao === 'USADO' ? 'USADO' : 'NOVO', 'situação do aro')   // a loja monta: sempre aro novo
   await foto('4 Armação')
   const inv4 = await inventario()
 
