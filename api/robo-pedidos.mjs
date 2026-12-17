@@ -212,6 +212,8 @@ async function fazer(p, R) {
   const rx = (o) => (p.receita || []).find((x) => x.olho === o) || {}
   const tipoCod = TIPO_COD[norm(p.braslab_tipo) === 'VS SURFACADO' ? 'VS SURFAÇADO' : (p.braslab_tipo || '').toUpperCase()]
   if (!p.braslab_produto || !tipoCod) throw new Error('Pedido sem tipo/produto da Braslab.')
+  // visão simples vai por "Lentes prontas" (ainda não automatizado): o robô não faz, para não pedir pelo caminho errado
+  if (tipoCod === 'L') throw new Error('VISÃO SIMPLES: vai por Lentes prontas, que o robô ainda não faz. Faça este pedido manualmente e marque como enviado.')
   const servico = servicoSugerido(p, R)
   anota(`modo ${modoEnvio ? 'ENVIAR' : 'TESTE'} · tipo ${p.braslab_tipo} (${tipoCod}) · produto ${p.braslab_produto} · serviço ${servico || 'nenhum'}`)
 
