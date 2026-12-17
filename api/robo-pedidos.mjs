@@ -307,22 +307,26 @@ async function fazerProntaTeste(p, R, regra) {
     if (!l.g.cil) await page.locator('#PedidoAtacado_Cilindrico').fill('').catch(() => {})
     const pesq = page.getByText(/PESQUISAR PRODUTOS/i).first()
     await pesq.click().catch(() => {}); await page.waitForTimeout(5000)
-    const tab = await htmlDe('table:has(th), .resultado, #ResultadoPesquisa', 3000)
-    anota(`${l.olhos}: resultado (html) ${tab}`)
-    // marca a linha do resultado e ajusta a quantidade
+    // bloco "Resultado da Pesquisa": acha o container, mostra o html e marca o item
     const r = await page.evaluate((qtd) => {
       const vis = (e) => e.offsetParent !== null
-      const tabela = [...document.querySelectorAll('table')].filter(vis).find((t) => /DESCRI/i.test(t.innerText) && /QTDE/i.test(t.innerText))
-      if (!tabela) return { ok: false, msg: 'tabela de resultado não achada' }
-      const linhas = [...tabela.querySelectorAll('tbody tr')].filter((tr) => tr.querySelector('td'))
-      if (linhas.length !== 1) return { ok: false, msg: `resultado com ${linhas.length} linhas: ` + linhas.map((x) => x.innerText.replace(/\s+/g, ' ').slice(0, 60)).join(' | ') }
-      const tr = linhas[0], desc = tr.innerText.replace(/\s+/g, ' ').trim()
-      const ck = tr.querySelector('input[type=checkbox]'); if (ck && !ck.checked) ck.click()
-      const q = [...tr.querySelectorAll('input')].find((i) => i.type !== 'checkbox' && i.type !== 'hidden')
+      const tit = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6,div,span,p,label,strong')].filter(vis).find((e) => e.childElementCount === 0 && /Resultado da Pesquisa/i.test(e.textContent))
+      if (!tit) return { ok: false, msg: 'título Resultado da Pesquisa não achado' }
+      let box = tit; while (box && !(/DESCRI/i.test(box.innerText) && box.querySelectorAll('input').length > 1)) box = box.parentElement
+      if (!box) return { ok: false, msg: 'container do resultado não achado' }
+      const limpo = (h) => h.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/\s+/g, ' ')
+      const html = limpo(box.outerHTML).slice(0, 4000)
+      const cks = [...box.querySelectorAll('input[type=checkbox]')].filter((c) => !/todos/i.test((c.closest('label,div,th,td')?.innerText || '') + c.id + c.name))
+      const itens = cks.map((c) => { const lin = c.closest('tr') || c.closest('[class*=row],li,div'); return { c, lin, txt: (lin?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80) } })
+      if (itens.length !== 1) return { ok: false, msg: `resultado com ${itens.length} itens: ` + itens.map((x) => x.txt).join(' | '), html }
+      const it = itens[0]
+      if (!it.c.checked) it.c.click()
+      const q = [...(it.lin || box).querySelectorAll('input')].find((x) => x.type !== 'checkbox' && x.type !== 'hidden' && vis(x))
       const v = qtd.toFixed(2).replace('.', ',')
       if (q) { q.focus(); q.value = v; ['input', 'change', 'keyup', 'blur'].forEach((ev) => q.dispatchEvent(new Event(ev, { bubbles: true }))) }
-      return { ok: true, desc, checkbox: !!ck, qtdCampo: q ? (q.id || q.name || 'sem id') + '=' + q.value : 'sem campo de qtde' }
+      return { ok: true, desc: it.txt, marcado: it.c.checked, qtdCampo: q ? (q.id || q.name || 'sem id') + '=' + q.value : 'sem campo de qtde', html }
     }, l.qtd).catch((x) => ({ ok: false, msg: 'erro ' + x.message }))
+    anota(`${l.olhos}: resultado (html) ${r.html || ''}`); delete r.html
     anota(`${l.olhos}: linha ${JSON.stringify(r)}`)
     await foto(`P${2 + k} Resultado ${l.olhos}`)
     if (!r.ok) throw new Error(`Lente pronta ${l.olhos} ${grau(l.g.esf)} ${grau(l.g.cil)}: ${r.msg}`)
