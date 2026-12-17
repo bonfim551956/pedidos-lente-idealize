@@ -172,7 +172,7 @@ async function consultarPorOC(oc) {
   await page.goto(`${BRASLAB}/consultarapida?id=${encodeURIComponent(oc)}`, { waitUntil: 'domcontentloaded' })
   const r = await page.waitForFunction(() => {
     const t = document.body?.innerText || ''
-    if (/Nenhum pedido encontrado/i.test(t)) return 'nao'
+    if (/Nenhum pedido encontrado|Pedido n[aã]o encontrado/i.test(t)) return 'nao'
     const m = t.match(/ID do Pedido\s+(\d+)/); return m ? m[1] : false
   }, null, { timeout: 30000 }).then((h) => h.jsonValue()).catch(() => null)
   if (r === null) { anota(`consulta da OC ${oc}: sem resposta — ${new URL(page.url()).pathname} · ` + (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 500)); await foto('consulta OC'); return null }
