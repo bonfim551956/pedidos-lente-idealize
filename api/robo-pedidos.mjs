@@ -167,6 +167,46 @@ async function fecharAlerta(onde) {
   if (t) { anota(`aviso do portal (${onde}): ${t}`); await page.locator('.swal2-confirm, .swal-button, .confirm').first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(500) }
 }
 
+// procura na Consulta rápida da Braslab um pedido com esta ordem de compra (nº da OS); devolve o ID do pedido ou null
+async function consultarPorOC(oc) {
+  await page.goto(`${BRASLAB}/consultarapida?id=${encodeURIComponent(oc)}`, { waitUntil: 'domcontentloaded' })
+  const r = await page.waitForFunction(() => {
+    const t = document.body?.innerText || ''
+    if (/Nenhum pedido encontrado/i.test(t)) return 'nao'
+    const m = t.match(/ID do Pedido\s+(\d+)/); return m ? m[1] : false
+  }, null, { timeout: 30000 }).then((h) => h.jsonValue()).catch(() => null)
+  if (r === null) { anota(`consulta da OC ${oc}: sem resposta`); return null }
+  if (r === 'nao') { anota(`consulta da OC ${oc}: nenhum pedido na Braslab`); return null }
+  const texto = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ')
+  const ocOk = new RegExp('Ordem de compra\\s*:?\\s*' + String(oc) + '\\b', 'i').test(texto)
+  anota(`consulta da OC ${oc}: achou pedido ${r}${ocOk ? '' : ' (ordem de compra não conferida na tela)'}`)
+  return r
+}
+
+// clica em ENVIAR PEDIDO, confirma os avisos do portal e devolve o texto que apareceu
+async function enviarPedido() {
+  const ciente = page.locator('#obsCiente')
+  if (await ciente.count()) await ciente.check({ force: true, timeout: 3000 }).catch(() => {})
+  const btn = page.getByText(/^\s*ENVIAR PEDIDO\s*$/i).first()
+  if (!(await btn.count())) throw new Error('Botão ENVIAR PEDIDO não encontrado.')
+  await foto('7 Antes de enviar')
+  await btn.click({ timeout: 5000 }).catch(() => btn.evaluate((e) => e.click()))
+  anota('clicou ENVIAR PEDIDO')
+  const textos = []
+  for (let i = 0; i < 4; i++) {
+    await page.waitForTimeout(3000)
+    const t = await page.evaluate(() => { const m = document.querySelector('.swal2-popup, .swal-modal, .sweet-alert'); return m && m.offsetParent !== null ? m.innerText.replace(/\s+/g, ' ').slice(0, 400) : '' }).catch(() => '')
+    if (!t) break
+    textos.push(t); anota('aviso depois de enviar: ' + t)
+    await foto('8 Aviso ' + (i + 1))
+    await page.locator('.swal2-confirm, .swal-button--confirm, .swal-button, .confirm').first().click({ timeout: 3000 }).catch(() => {})
+  }
+  await page.waitForTimeout(3000)
+  await foto('9 Depois de enviar')
+  const corpo = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 600)
+  return textos.join(' || ') + ' || ' + corpo
+}
+
 async function fazer(p, R) {
   passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0
   const rx = (o) => (p.receita || []).find((x) => x.olho === o) || {}
@@ -174,6 +214,14 @@ async function fazer(p, R) {
   if (!p.braslab_produto || !tipoCod) throw new Error('Pedido sem tipo/produto da Braslab.')
   const servico = servicoSugerido(p, R)
   anota(`modo ${modoEnvio ? 'ENVIAR' : 'TESTE'} · tipo ${p.braslab_tipo} (${tipoCod}) · produto ${p.braslab_produto} · serviço ${servico || 'nenhum'}`)
+
+  // antes de tudo: se já existe pedido na Braslab com esta ordem de compra, não faz outro
+  await entrar()
+  const existente = await consultarPorOC(p.os)
+  if (existente) {
+    if (modoEnvio) return { situacao: 'ENVIADO', pedido: existente, jaExistia: true, relatorio: { passos: [...passos], aviso: 'já existia pedido na Braslab com esta ordem de compra; não foi feito outro' } }
+    anota('ATENÇÃO: já existe pedido na Braslab com esta OS — no modo ENVIAR o robô não faria outro')
+  }
 
   // entra (se ainda não entrou) e abre "Lentes+servicos" pelo menu, como uma pessoa faria (a página não abre direto pelo endereço)
   await entrar()
@@ -287,7 +335,14 @@ async function fazer(p, R) {
   if (!modoEnvio) {
     return { situacao: 'SIMULADO', relatorio: { passos: [...passos], rede: [...rede], bloqueadas: [...bloqueadas], campos: { inicio: inv0, receita: inv2, armacao: inv4, obs: inv6 } } }
   }
-  throw new Error('Modo ENVIAR ainda não liberado: falta mapear a tela de confirmação do pedido.')
+  // ---- modo ENVIAR ----
+  const texto = await enviarPedido()
+  const doTexto = (texto.match(/pedido[^0-9]{0,40}(\d{5,})/i) || [])[1] || null
+  const daConsulta = await consultarPorOC(p.os)
+  const numero = daConsulta || doTexto
+  const relatorio = { passos: [...passos], rede: [...rede], textoEnvio: texto.slice(0, 1500) }
+  if (!numero) throw Object.assign(new Error('Cliquei em ENVIAR PEDIDO mas não achei o número. CONFIRA NO PORTAL antes de colocar na fila de novo.'), { relatorio })
+  return { situacao: 'ENVIADO', pedido: numero, relatorio }
 }
 
 // ---------- principal ----------
@@ -308,11 +363,17 @@ async function principal(token) {
     const p = r[0]
     try {
       const out = await fazer(p, R)
-      await patch(p.id, { robo_situacao: out.situacao, robo_mensagem: JSON.stringify(out.relatorio).slice(0, 60000), robo_print: JSON.stringify(prints), robo_em: new Date().toISOString() })
+      const agora = new Date().toISOString()
+      const corpo = { robo_situacao: out.situacao, robo_mensagem: JSON.stringify(out.relatorio).slice(0, 60000), robo_print: JSON.stringify(prints), robo_em: agora }
+      if (out.situacao === 'ENVIADO' && out.pedido) {
+        Object.assign(corpo, { status: 'ENVIADO', braslab_pedido: String(out.pedido), enviado_em: agora,
+          historico: [...(p.historico || []), { em: agora, por: 'ROBÔ', acao: (out.jaExistia ? 'JÁ EXISTIA NA BRASLAB · PEDIDO ' : 'ENVIADO À BRASLAB · PEDIDO ') + out.pedido }] })
+      }
+      await patch(p.id, corpo)
       res.feitos.push(out.situacao)
     } catch (e) {
       await foto('erro')
-      await patch(p.id, { robo_situacao: 'ERRO', robo_mensagem: JSON.stringify({ erro: String(e.message).slice(0, 300), passos, rede, bloqueadas }).slice(0, 60000), robo_print: JSON.stringify(prints), robo_em: new Date().toISOString() }).catch(() => {})
+      await patch(p.id, { robo_situacao: 'ERRO', robo_mensagem: JSON.stringify({ erro: String(e.message).slice(0, 300), passos, rede, bloqueadas, envio: e.relatorio?.textoEnvio }).slice(0, 60000), robo_print: JSON.stringify(prints), robo_em: new Date().toISOString() }).catch(() => {})
       res.feitos.push('ERRO')
     }
   }
