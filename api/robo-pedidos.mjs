@@ -630,6 +630,9 @@ async function testarPrecos(p, produtos) {
   await page.waitForTimeout(1500)
   const acordo = page.getByRole('button', { name: 'Estou de acordo' })
   if (await acordo.isVisible().catch(() => false)) await acordo.click()
+  // a Braslab só calcula o valor com a ordem de compra preenchida (isso não grava pedido)
+  await aba('Pedido')
+  await preencher('#oc', p.os, 'ordem de compra')
   await aba('Receita')
   for (const o of ['OD', 'OE']) {
     const x = rx(o)
@@ -637,6 +640,8 @@ async function testarPrecos(p, produtos) {
     await preencher('#longeCilindrico' + o, x.cil ? grau(x.cil) : '', 'cilíndrico ' + o)
     await preencher('#longeEixo' + o, x.cil ? x.eixo : '', 'eixo ' + o)
     await preencher('#adicao' + o, x.ad ? grau(x.ad) : '', 'adição ' + o)
+    await preencher('#dnp' + o, x.dnp, 'DNP ' + o)
+    await preencher('#altura' + o, x.alt, 'altura ' + o)
   }
   await page.waitForTimeout(1500)
   const itens = []
