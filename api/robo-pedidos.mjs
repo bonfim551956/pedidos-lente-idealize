@@ -617,6 +617,49 @@ async function fazer(p, R) {
   return { situacao: 'ENVIADO', pedido: numero, relatorio }
 }
 
+// lê o valor que a Braslab mostra para cada lente com a receita do pedido (não envia nada)
+async function testarPrecos(p, produtos) {
+  passos.length = 0; prints.length = 0
+  const rx = (o) => (p.receita || []).find((x) => x.olho === o) || {}
+  await entrar()
+  await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' })
+  await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+  const menu = page.locator('a', { hasText: /^\s*Lentes\s*\+\s*servi/i }).first()
+  await menu.evaluate((el) => el.click()).catch(() => {}); await page.waitForURL(/laboratorio/, { timeout: TEMPO }).catch(() => {})
+  await page.locator('#longeEsfericoOD').first().waitFor({ state: 'attached', timeout: 30000 })
+  await page.waitForTimeout(1500)
+  const acordo = page.getByRole('button', { name: 'Estou de acordo' })
+  if (await acordo.isVisible().catch(() => false)) await acordo.click()
+  await aba('Receita')
+  for (const o of ['OD', 'OE']) {
+    const x = rx(o)
+    await preencher('#longeEsferico' + o, grau(x.esf ?? 0), 'esférico ' + o)
+    await preencher('#longeCilindrico' + o, x.cil ? grau(x.cil) : '', 'cilíndrico ' + o)
+    await preencher('#longeEixo' + o, x.cil ? x.eixo : '', 'eixo ' + o)
+    await preencher('#adicao' + o, x.ad ? grau(x.ad) : '', 'adição ' + o)
+  }
+  await page.waitForTimeout(1500)
+  const itens = []
+  let k = 0
+  for (const prod of produtos) {
+    k++
+    await escolher('tipoOD', 'M', 'tipo OD')
+    await page.waitForTimeout(1500)
+    const ok = await escolherProduto('linhaOD', prod)
+    await page.waitForTimeout(2000)
+    const incluir = page.getByText(/INCLUIR\s*\/?\s*ATUALIZAR PRODUTO/i)
+    if (ok && await incluir.count()) { await incluir.first().click().catch(() => {}); await page.waitForTimeout(3500) }
+    await fecharAlerta('incluir ' + prod)
+    // tudo que parece preço na tela (R$), com o texto em volta
+    const precos = await page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => e.offsetParent && e.childElementCount === 0 && /R\$\s*[\d.,]+/.test(e.textContent || ''))
+      .map((e) => { const caixa = e.closest('tr,li,div'); return (caixa ? caixa.innerText : e.textContent).replace(/\s+/g, ' ').trim().slice(0, 140) }).filter((t, i, a) => a.indexOf(t) === i).slice(0, 25)).catch(() => [])
+    anota(`${prod}: ${ok ? 'escolhido' : 'NÃO achado'} · preços na tela: ${precos.join(' || ')}`)
+    itens.push({ produto: prod, achado: ok, precos })
+    await foto(`T${k} ${prod}`)
+  }
+  return { itens }
+}
+
 // ---------- principal ----------
 async function principal(token) {
   const ok = await adm('rpc/robo_lente_token_ok', { method: 'POST', body: JSON.stringify({ p: token || '' }) })
@@ -624,6 +667,20 @@ async function principal(token) {
   const regras = await adm('robo_regras?select=chave,valor')
   const R = {}; (regras || []).forEach((x) => { R[x.chave] = x.valor })
   modoEnvio = String(R.robo_modo || 'TESTE').toUpperCase() === 'ENVIAR'
+  // teste de preço (Cadastros/Claude liga em robo_regras.teste_preco = {os, produtos}): só lê valores, não envia nada
+  if (R.teste_preco && R.teste_preco.os) {
+    const tp = R.teste_preco
+    await adm('robo_regras?chave=eq.teste_preco', { method: 'PATCH', body: JSON.stringify({ valor: null }) })
+    const ped = (await adm(`pedidos_lente?select=*&os=eq.${encodeURIComponent(tp.os)}&limit=1`))[0]
+    if (!ped) return { status: 200, corpo: { teste_preco: 'OS não encontrada' } }
+    modoEnvio = false
+    await abrir()
+    let out
+    try { out = await testarPrecos(ped, tp.produtos || []) } catch (e) { out = { erro: String(e.message).slice(0, 300) } }
+    await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ chave: 'teste_preco_resultado', valor: { em: new Date().toISOString(), os: tp.os, ...out, passos: [...passos], prints } }]) })
+    return { status: 200, corpo: { teste_preco: 'feito' } }
+  }
   const fila = await adm(`pedidos_lente?select=*&status=eq.APROVADO&robo_situacao=eq.AGUARDANDO&order=aprovado_em.asc&limit=${MAX_PEDIDOS}`)
   const res = { fila: fila.length, modo: modoEnvio ? 'ENVIAR' : 'TESTE', feitos: [] }
   if (!fila.length) return { status: 200, corpo: res }
