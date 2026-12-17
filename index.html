@@ -369,7 +369,7 @@ function desenharLista(){
   $('#lista').innerHTML=l.length?l.map(p=>`<button type="button" class="item" data-id="${esc(p.id)}" aria-current="${p.id===SEL}">
     <span class="l1"><strong>OS ${esc(p.os)}${p.letra&&p.letra!=='A'?' '+esc(p.letra):''} · ÓCULOS ${p.oculos}</strong><span class="muted">${p.dt_venda?p.dt_venda.split('-').reverse().join('/'):''}</span></span>
     <span>${esc(p.cliente||'')}</span><span class="muted">${esc(p.lente_pdv||'')}</span>
-    <span class="st st-${p.status}">${ROT[p.status]}${alterado(p)?' · VENDA ALTERADA':''}</span>${seloFin(p)}</button>`).join('')
+    <span class="st st-${p.status}">${ROT[p.status]}${alterado(p)||mudouPdv(p)?' · VENDA ALTERADA':''}</span>${seloFin(p)}</button>`).join('')
     :'<div class="vazio">NADA NESTA ETAPA.</div>';
   $('#lista').querySelectorAll('.item').forEach(b=>b.onclick=()=>{if(RASC&&RASC.id!==b.dataset.id&&RASC._sujo&&!confirm('Há alterações não salvas neste pedido. Sair mesmo assim?'))return;abrir(b.dataset.id);});
 }
@@ -410,6 +410,13 @@ function blocoFin(p){
     ${parc?`<div class="muted" style="margin-top:12px">PARCELAS (CARNÊ / CREDIÁRIO)</div><table style="width:100%;border-collapse:collapse;font-size:14px">${parc}</table>`:''}
   </section>`;
 }
+// mudança vinda do PDV: depois de enviado à Braslab (vermelho) ou que devolveu o pedido para conferência (amarelo)
+function mudouPdv(p){
+  const h=(p.historico||[]).slice().reverse();
+  if(p.status==='ENVIADO'){const x=h.find(e=>String(e.acao||'').startsWith('VENDA ALTERADA NO PDV DEPOIS'));
+    if(x&&(!p.enviado_em||new Date(x.em)>new Date(p.enviado_em)))return {tipo:'vm',x};return null;}
+  if(p.status==='A_CONFERIR'){const x=h[0];if(x&&String(x.acao||'').includes('VOLTOU PARA CONFERÊNCIA'))return {tipo:'am',x};}
+  return null;}
 const alterado=p=>p.grau_conferido_em&&p.pdv_atualizado_em&&new Date(p.pdv_atualizado_em)>new Date(p.grau_conferido_em);
 
 // ── DETALHE ───────────────────────────────────────────────────────────────
@@ -444,6 +451,8 @@ function desenharDetalhe(){
     </div>
     <ol class="etapas">${et.map(([n,s])=>`<li class="${s===1?'feito':s===0?'agora':''}">${n}${s===1?' ✓':''}</li>`).join('')}</ol>
     ${st==='DEVOLVIDO'?`<div class="aviso vm"><strong>DEVOLVIDO:</strong> ${esc(p.devolvido_motivo||'')} — ${esc(p.devolvido_por||'')}</div>`:''}
+    ${(m=>m?(m.tipo==='vm'?`<div class="aviso vm"><strong>A VENDA FOI ALTERADA NO PDV DEPOIS DO PEDIDO NA BRASLAB (${esc(m.x.motivo||'')}).</strong> O PEDIDO ${esc(p.braslab_pedido||'')} NÃO MUDA SOZINHO — RESOLVA COM O LABORATÓRIO.</div>`
+      :`<div class="aviso am"><strong>VOLTOU PARA CONFERÊNCIA:</strong> A VENDA MUDOU NO PDV (${esc(m.x.motivo||'')}). OS DADOS JÁ FORAM ATUALIZADOS — CONFIRA DE NOVO.</div>`):'')(mudouPdv(p))}
     ${alterado(p)?`<div class="aviso am"><strong>A VENDA MUDOU NO PDV DEPOIS DA CONFERÊNCIA.</strong> CONFIRA SE A RECEITA E A LENTE AINDA BATEM.${ed?' <button type="button" class="btn min" id="usarPdv">USAR DADOS DO PDV</button>':''}</div>`:''}
   </section>
   ${blocoFin(p)}
