@@ -166,8 +166,18 @@ async function braslabConsultar(numero, tentativa = 1) {
   const st = (texto.match(/\bStatus(?: do pedido)?\s*:?\s*\n?\s*([^\n]{2,60})/i) || [])[1]
   if (st) return { situacao: 'encontrado', status: limparTexto(st), etapas: null }
   // diagnóstico só com os rótulos da tela (sem dados de cliente)
-  const i0 = texto.indexOf('ID do Pedido')
-  const rotulos = { url: page.url(), linhas: texto.slice(Math.max(0, i0 - 600), i0 + 2500).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.slice(0, 70)) }
+  // diagnóstico: o que dá para clicar no resultado e como é a tela de Consulta de pedidos
+  const cliques = await page.evaluate(() => [...document.querySelectorAll('a,button,[onclick]')].filter((e) => e.offsetParent)
+    .map((e) => `${e.tagName}|${(e.innerText || e.title || '').replace(/\s+/g, ' ').trim().slice(0, 30)}|${(e.getAttribute('href') || '').slice(0, 80)}|${(e.getAttribute('onclick') || '').slice(0, 80)}|${String(e.className).slice(0, 30)}`)
+    .filter((x) => !/TituloMenu|ItemMenu|BtnSubmenu/.test(x)).slice(-40)).catch(() => [])
+  await page.goto(`${BRASLAB}/consulta`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+  await page.waitForTimeout(5000)
+  const tc = await page.evaluate(() => {
+    const t = document.body?.innerText || ''; const i = t.indexOf('Consulta')
+    return { campos: [...document.querySelectorAll('input,select,button')].filter((e) => e.offsetParent).map((e) => `${e.tagName}:${e.type || ''}:${e.id || e.name || ''}:${e.placeholder || (e.innerText || '').slice(0, 20)}`).slice(0, 40),
+      cab: [...document.querySelectorAll('th')].map((x) => x.innerText.trim()).slice(0, 30), texto: t.slice(t.indexOf('R$ 0,00') + 7, t.indexOf('R$ 0,00') + 1800).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 60) }
+  }).catch(() => ({}))
+  const rotulos = { cliques, consulta: tc }
   throw new ErroConsulta('O portal da Braslab mudou ou não respondeu.', 'braslab sem etapas: ' + JSON.stringify(rotulos).slice(0, 4000))
 }
 
@@ -232,15 +242,22 @@ async function haytekConsultar(numero, empresa, tentativa = 1) {
     throw new ErroConsulta('Não foi possível selecionar a empresa na Haytek.')
   }
   await campo.fill(numero)
-  await page.getByRole('button', { name: 'Buscar' }).click()
-  await page.getByText('Filtro Aplicado').first().waitFor({ timeout: TEMPO_PAGINA }).catch(() => {})
+  await campo.press('Enter')
+  await page.waitForTimeout(3000)
   let achado = null
-  for (let i = 0; i < 20 && !achado; i++) {
+  for (let i = 0; i < 12 && !achado; i++) {
     await page.waitForTimeout(750)
     achado = await page.evaluate(linhaHaytek, numero)
     if (achado?.vazio) achado = i >= 6 ? achado : null
   }
-  if (!achado) throw new ErroConsulta('O portal da Haytek mudou ou não respondeu.', 'haytek sem tabela')
+  if (!achado) {
+    const lista = await page.evaluate(() => ({ th: [...document.querySelectorAll('th')].map((x) => x.innerText.trim()).slice(0, 20),
+      texto: (document.body?.innerText || '').replace(/\s+/g, ' ').slice(500, 2500) })).catch(() => ({}))
+    await page.goto(`${HAYTEK}/track/order/${encodeURIComponent(numero)}`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+    await page.waitForTimeout(5000)
+    const trk = await page.evaluate(() => (document.body?.innerText || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.slice(0, 80)).slice(0, 80)).catch(() => [])
+    throw new ErroConsulta('O portal da Haytek mudou ou não respondeu.', 'haytek sem tabela: ' + JSON.stringify({ lista, trk }).slice(0, 4000))
+  }
   if (achado.vazio) return { situacao: 'nao_localizado' }
   const status = limparTexto(achado.status)
   if (!status) throw new ErroConsulta('O portal da Haytek mudou ou não respondeu.', 'haytek sem status')
