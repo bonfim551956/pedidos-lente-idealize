@@ -166,12 +166,8 @@ async function braslabConsultar(numero, tentativa = 1) {
   const st = (texto.match(/\bStatus(?: do pedido)?\s*:?\s*\n?\s*([^\n]{2,60})/i) || [])[1]
   if (st) return { situacao: 'encontrado', status: limparTexto(st), etapas: null }
   // diagnóstico só com os rótulos da tela (sem dados de cliente)
-  const rotulos = await page.evaluate(() => {
-    const b = document.querySelector('[class*=Step]')
-    const alvo = b ? (b.parentElement?.parentElement || b.parentElement || b) : null
-    const html = alvo ? alvo.outerHTML.replace(/\s+/g, ' ').replace(/<svg.*?<\/svg>/g, '').slice(0, 2500) : ''
-    return { html, steps: [...document.querySelectorAll('[class*=Step],[class*=step]')].map((e) => e.tagName + '.' + String(e.className).slice(0, 40) + '=' + (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 40)).slice(0, 30) }
-  }).catch(() => ({}))
+  const i0 = texto.indexOf('ID do Pedido')
+  const rotulos = { url: page.url(), linhas: texto.slice(Math.max(0, i0 - 600), i0 + 2500).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.slice(0, 70)) }
   throw new ErroConsulta('O portal da Braslab mudou ou não respondeu.', 'braslab sem etapas: ' + JSON.stringify(rotulos).slice(0, 4000))
 }
 
@@ -216,7 +212,7 @@ async function haytekConsultar(numero, empresa, tentativa = 1) {
   if (!contextos.haytek.logado) await haytekEntrar(page)
   await haytekEmpresa(page, empresa)
   await page.goto(`${HAYTEK}/admin/meuspedidos`, { waitUntil: 'domcontentloaded' })
-  const campo = page.getByRole('textbox', { name: 'Número Pedido Haytek' })
+  const campo = page.locator('input[name=orderId]').first()
   const achou = await campo.waitFor().then(() => true).catch(() => false)
   if (!achou) {
     if (!new URL(page.url()).pathname.startsWith('/admin') && tentativa === 1) {
