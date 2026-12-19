@@ -166,9 +166,13 @@ async function braslabConsultar(numero, tentativa = 1) {
   const st = (texto.match(/\bStatus(?: do pedido)?\s*:?\s*\n?\s*([^\n]{2,60})/i) || [])[1]
   if (st) return { situacao: 'encontrado', status: limparTexto(st), etapas: null }
   // diagnóstico só com os rótulos da tela (sem dados de cliente)
-  const rotulos = await page.evaluate(() => [...new Set([...document.querySelectorAll('label,th,h1,h2,h3,h4,h5,[class*=Step],[class*=status],[class*=Status]')]
-    .map((e) => (e.className && typeof e.className === 'string' ? e.className.split(' ')[0] + ':' : '') + (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 30)))].slice(0, 40)).catch(() => [])
-  throw new ErroConsulta('O portal da Braslab mudou ou não respondeu.', 'braslab sem etapas: ' + JSON.stringify(rotulos).slice(0, 900))
+  const rotulos = await page.evaluate(() => {
+    const b = document.querySelector('[class*=Step]')
+    const alvo = b ? (b.parentElement?.parentElement || b.parentElement || b) : null
+    const html = alvo ? alvo.outerHTML.replace(/\s+/g, ' ').replace(/<svg.*?<\/svg>/g, '').slice(0, 2500) : ''
+    return { html, steps: [...document.querySelectorAll('[class*=Step],[class*=step]')].map((e) => e.tagName + '.' + String(e.className).slice(0, 40) + '=' + (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 40)).slice(0, 30) }
+  }).catch(() => ({}))
+  throw new ErroConsulta('O portal da Braslab mudou ou não respondeu.', 'braslab sem etapas: ' + JSON.stringify(rotulos).slice(0, 4000))
 }
 
 // ---------- Haytek ----------
@@ -219,7 +223,11 @@ async function haytekConsultar(numero, empresa, tentativa = 1) {
       Object.assign(contextos.haytek, { logado: false, empresa: null })
       return haytekConsultar(numero, empresa, 2)
     }
-    throw new ErroConsulta('O portal da Haytek mudou ou não respondeu.', 'haytek busca: ' + JSON.stringify(await diagnostico(page)))
+    const d = await page.evaluate(() => ({ caminho: location.pathname, titulo: document.title.slice(0, 60),
+      links: [...document.querySelectorAll('a[href]')].map((a) => (a.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 30) + '>' + a.getAttribute('href')).filter((x) => /pedido|rastre|order/i.test(x)).slice(0, 20),
+      campos: [...document.querySelectorAll('input,button')].map((e) => `${e.tagName}:${e.type || ''}:${e.name || e.id || ''}:${e.placeholder || e.getAttribute('aria-label') || (e.innerText || '').slice(0, 20)}`).slice(0, 25),
+      texto: (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 300) })).catch(() => ({}))
+    throw new ErroConsulta('O portal da Haytek mudou ou não respondeu.', 'haytek busca: ' + JSON.stringify(d).slice(0, 3000))
   }
   const empresaAtiva = await page.getByText(empresa, { exact: true }).first().isVisible().catch(() => false)
   if (!empresaAtiva) {
@@ -255,7 +263,7 @@ async function processar(item, falhas) {
     await rpc('consulta_pedido_robo_resultado', { p_numero: alvo.numero, p_situacao: r.situacao, p_status: r.status ?? null, p_etapas: r.etapas ?? null, p_erro: null })
     return r.situacao
   } catch (e) {
-    falhas.push(`[${alvo.laboratorio}] ${String(e.message || e).slice(0, 200)}`)
+    falhas.push(`[${alvo.laboratorio}] ${String(e.message || e).slice(0, 4500)}`)
     // a sessão pode ter ficado num estado ruim: começa do zero na próxima (fecha o navegador inteiro; fechar só
     // a aba derruba o Chromium da Vercel)
     await navegador?.close().catch(() => {}); navegador = null; contextos = {}
