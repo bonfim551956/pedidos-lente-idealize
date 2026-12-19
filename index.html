@@ -37,6 +37,11 @@ main.det{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:16p
 #filtros{flex-direction:column;flex-wrap:nowrap}
 #filtros .chip{width:100%;display:flex;justify-content:space-between;align-items:center;border-radius:8px;padding:8px 12px;min-height:40px;font-size:13px;text-align:left}
 #filtros .chip b{font-weight:700}
+.item.atrasado{border:2px solid #DC2626;padding:11px 15px;background:#FEF2F2}
+.item .atr{font-size:12px;font-weight:700;color:#B91C1C}
+.item .atr.ok{color:#92400E}
+.atrN{font-style:normal;background:#DC2626;color:#FAFAFA;border-radius:999px;padding:1px 8px;font-size:11px;margin-left:6px}
+#filtros .chip[aria-pressed=true] .atrN{background:#FAFAFA;color:#B91C1C}
 .card{background:#FFFFFE;border:1px solid #E5E7EB;border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:12px}
 .item{text-align:left;background:#FFFFFE;border:1px solid #E5E7EB;border-radius:8px;padding:12px 16px;cursor:pointer;display:flex;flex-direction:column;gap:2px;width:100%}
 .item[aria-current=true]{border:2px solid #0E7490;padding:11px 15px}
@@ -360,20 +365,32 @@ async function carregar(avisar){
 }
 function desenharFiltros(){
   const ordem=['A_CONFERIR','AGUARDANDO_APROVACAO','APROVADO','MANUAL','ENVIADO','DEVOLVIDO','CANCELADO'];
-  const c={};PED.forEach(p=>c[p.status]=(c[p.status]||0)+1);
-  $('#filtros').innerHTML=ordem.map(s=>`<button type="button" class="chip" data-s="${s}" aria-pressed="${FILTRO===s}"><span>${ROT[s].split(' ·')[0]}</span><b>${c[s]||0}</b></button>`).join('');
+  const c={},at={};PED.forEach(p=>{c[p.status]=(c[p.status]||0)+1;const a=atraso(p);if(a&&!a.justificado)at[p.status]=(at[p.status]||0)+1;});
+  $('#filtros').innerHTML=ordem.map(s=>`<button type="button" class="chip" data-s="${s}" aria-pressed="${FILTRO===s}"><span>${ROT[s].split(' ·')[0]}${at[s]?` <em class="atrN">${at[s]} ATRASADO${at[s]>1?'S':''}</em>`:''}</span><b>${c[s]||0}</b></button>`).join('');
   $('#filtros').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{FILTRO=b.dataset.s;desenharFiltros();desenharLista();});
 }
 function visiveis(){
   const q=($('#busca').value||'').trim().toUpperCase();
   return PED.filter(p=>p.status===FILTRO&&(!q||String(p.os).includes(q)||String(p.cliente||'').toUpperCase().includes(q)));
 }
+// ── ATRASO: mais de 24h (sem contar domingo) em conferência ou aprovação sem ser pedido ──
+// fica no topo até alguém justificar; a justificativa vale por 24h, depois volta a cobrar
+const ATRASO_H=24;
+function atraso(p){
+  if(!['A_CONFERIR','AGUARDANDO_APROVACAO'].includes(p.status)||!p.created_at)return null;
+  const h=horasUteis(p.created_at);if(h<ATRASO_H)return null;
+  const j=(p.historico||[]).slice().reverse().find(e=>e.acao==='ATRASO JUSTIFICADO');
+  const ok=j&&horasUteis(j.em)<ATRASO_H;
+  return {h,justificado:!!ok,j};
+}
+const fmtAtraso=h=>h>=48?Math.floor(h/24)+' DIAS':Math.floor(h)+'H';
 function desenharLista(){
-  const l=visiveis();
-  $('#lista').innerHTML=l.length?l.map(p=>`<button type="button" class="item" data-id="${esc(p.id)}" aria-current="${p.id===SEL}">
+  const l=visiveis().map((p,i)=>({p,i,a:atraso(p)})).sort((x,y)=>{const px=x.a&&!x.a.justificado,py=y.a&&!y.a.justificado;if(px!==py)return px?-1:1;if(px&&py)return y.a.h-x.a.h;return x.i-y.i;}).map(x=>x.p);
+  $('#lista').innerHTML=l.length?l.map(p=>{const a=atraso(p),pend=a&&!a.justificado;return `<button type="button" class="item${pend?' atrasado':''}" data-id="${esc(p.id)}" aria-current="${p.id===SEL}">
+    ${a?`<span class="atr ${pend?'':'ok'}">${pend?'⚠ ATRASADO HÁ '+fmtAtraso(a.h)+' · FALTA JUSTIFICAR':'ATRASADO HÁ '+fmtAtraso(a.h)+' · JUSTIFICADO'}</span>`:''}
     <span class="l1"><strong>OS ${esc(p.os)}${p.letra&&p.letra!=='A'?' '+esc(p.letra):''} · ÓCULOS ${p.oculos}</strong><span class="muted">${p.dt_venda?p.dt_venda.split('-').reverse().join('/'):''}</span></span>
     <span>${esc(p.cliente||'')}</span><span class="muted">${esc(p.lente_pdv||'')}</span>
-    <span class="st st-${p.status}">${ROT[p.status]}${alterado(p)||mudouPdv(p)?' · VENDA ALTERADA':''}</span>${seloFin(p)}</button>`).join('')
+    <span class="st st-${p.status}">${ROT[p.status]}${alterado(p)||mudouPdv(p)?' · VENDA ALTERADA':''}</span>${seloFin(p)}</button>`;}).join('')
     :'<div class="vazio">NADA NESTA ETAPA.</div>';
   $('#lista').querySelectorAll('.item').forEach(b=>b.onclick=()=>{if(RASC&&RASC.id!==b.dataset.id&&RASC._sujo&&!confirm('Há alterações não salvas neste pedido. Sair mesmo assim?'))return;abrir(b.dataset.id);});
 }
@@ -487,6 +504,15 @@ function ligarEspecial(){
     RASC.especial={...(RASC.especial||{}),lab_manual:$('#mLab').value,valor:num($('#mValor').value)};
     salvar('ENVIADO','PEDIDO MANUAL ENVIADO · '+$('#mLab').value+' '+n,null,n);});
 }
+async function justificarAtraso(){
+  const p=RASC;if(p._sujo){toast('SALVE AS ALTERAÇÕES DO PEDIDO ANTES DE JUSTIFICAR.');return;}
+  const m=await pedirMotivo('POR QUE ESTE PEDIDO AINDA NÃO FOI FEITO?');if(!m)return;
+  const hist=(p.historico||[]).concat([{em:new Date().toISOString(),por:(U.n||U.u).toUpperCase(),acao:'ATRASO JUSTIFICADO',motivo:m}]);
+  try{const r=await api('pedidos_lente?select='+COLS+'&id=eq.'+encodeURIComponent(p.id)+'&updated_at=eq.'+encodeURIComponent(p.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({historico:hist})});
+    if(!r||!r.length){toast('ESTE PEDIDO FOI ALTERADO POR OUTRA PESSOA. RECARREGANDO…');RASC=null;await carregar();abrir(p.id);return;}
+    const i=PED.findIndex(x=>x.id===p.id);PED[i]=r[0];RASC=null;desenharFiltros();abrir(p.id);toast('JUSTIFICATIVA SALVA');
+  }catch(e){toast('NÃO FOI POSSÍVEL SALVAR. TENTE DE NOVO.');}
+}
 // ── FINANCEIRO DA VENDA (vem do PDV a cada 5 min) ─────────────────────────
 const brl=v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const dtbr=d=>d?String(d).slice(0,10).split('-').reverse().join('/'):'';
@@ -564,6 +590,8 @@ function desenharDetalhe(){
       ${p.valor_venda!=null?`<div style="text-align:right"><div class="muted">VALOR DA VENDA</div><strong style="font-size:20px">${Number(p.valor_venda).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong></div>`:''}</div>
     </div>
     <ol class="etapas">${et.map(([n,s])=>`<li class="${s===1?'feito':s===0?'agora':''}">${n}${s===1?' ✓':''}</li>`).join('')}</ol>
+    ${(a=>!a?'':!a.justificado?`<div class="aviso vm" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span><strong>ATRASADO HÁ ${fmtAtraso(a.h)}</strong> SEM SER PEDIDO (CONTA DESDE QUE O PEDIDO ENTROU, SEM DOMINGO). ELE FICA NO TOPO DA FILA ATÉ ALGUÉM JUSTIFICAR.${a.j?' ÚLTIMA JUSTIFICATIVA: '+esc(a.j.motivo||'')+' — '+esc(a.j.por||''):''}</span><button type="button" class="btn perigo" id="aJustificar">JUSTIFICAR ATRASO</button></div>`
+      :`<div class="aviso am"><strong>ATRASADO HÁ ${fmtAtraso(a.h)} · JUSTIFICADO:</strong> ${esc(a.j.motivo||'')} — ${esc(a.j.por||'')} EM ${new Date(a.j.em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}. SE CONTINUAR PARADO, VOLTA A PEDIR JUSTIFICATIVA EM 24H.</div>`)(atraso(p))}
     ${st==='DEVOLVIDO'?`<div class="aviso vm"><strong>DEVOLVIDO:</strong> ${esc(p.devolvido_motivo||'')} — ${esc(p.devolvido_por||'')}</div>`:''}
     ${(m=>m?(m.tipo==='vm'?`<div class="aviso vm"><strong>A VENDA FOI ALTERADA NO PDV DEPOIS DO PEDIDO NA BRASLAB (${esc(m.x.motivo||'')}).</strong> O PEDIDO ${esc(p.braslab_pedido||'')} NÃO MUDA SOZINHO — RESOLVA COM O LABORATÓRIO.</div>`
       :`<div class="aviso am"><strong>VOLTOU PARA CONFERÊNCIA:</strong> A VENDA MUDOU NO PDV (${esc(m.x.motivo||'')}). OS DADOS JÁ FORAM ATUALIZADOS — CONFIRA DE NOVO.</div>`):'')(mudouPdv(p))}
@@ -719,6 +747,7 @@ function ligarDetalhe(){
   const se=$('#salvarEq');if(se)se.onclick=salvarEquivDoPedido;
   document.querySelectorAll('[data-copiar]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copiar);toast('COPIADO: '+b.dataset.copiar);}catch(e){toast('NÃO FOI POSSÍVEL COPIAR.');}});
   ligarEspecial();
+  {const j=$('#aJustificar');if(j)j.onclick=justificarAtraso;}
   const en=$('#aEnviado');if(en)en.onclick=()=>{const n=up($('#nPed').value);if(!n){toast('INFORME O Nº DO PEDIDO NA BRASLAB.');return;}salvar('ENVIADO','ENVIADO À BRASLAB · PEDIDO '+n,null,n);};
 }
 
