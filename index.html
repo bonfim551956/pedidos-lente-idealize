@@ -601,8 +601,8 @@ function desenharDetalhe(){
     <div class="modelos">${Object.keys(MOD).map(n=>`<button type="button" class="modelo" data-m="${n}" aria-pressed="${p.arm_modelo==n}" aria-label="MODELO ${n}" ${des}>${IMG[n]
       ?`<img src="${IMG[n]}" alt="">`
       :`<svg viewBox="0 0 120 48" width="104" height="42" aria-hidden="true"><path d="${MOD[n]}" fill="none" stroke="#1A1A1A" stroke-width="3.5" stroke-linejoin="round"/><g transform="translate(120,0) scale(-1,1)"><path d="${MOD[n]}" fill="none" stroke="#1A1A1A" stroke-width="3.5" stroke-linejoin="round"/></g><path d="M52 16 Q60 11 68 16" fill="none" stroke="#1A1A1A" stroke-width="3"/></svg>`}</button>`).join('')}</div></div>
-    <div class="fld"><label>TIPO DE ARMAÇÃO (LISTA DA BRASLAB)</label></div>
-    <div class="tipos">${TIPOS_ARM.map(([n,c])=>`<button type="button" class="chip" data-t="${n}" data-c="${c}" aria-pressed="${p.arm_tipo===n}" ${des}>${n}</button>`).join('')}</div>
+    <div class="fld" style="max-width:360px"><label for="armTipo">TIPO DE ARMAÇÃO (LISTA DA BRASLAB)</label>
+      <select id="armTipo" ${des} class="${p.arm_tipo?'':'falta'}"><option value="">ESCOLHA O TIPO</option>${TIPOS_ARM.map(([n,c])=>`<option value="${n}" data-c="${c}" ${p.arm_tipo===n?'selected':''}>${n}</option>`).join('')}</select></div>
     <div class="grid3">
       ${[['arm_mva','ALTURA (MVA)'],['arm_mha','HORIZONTAL (MHA)'],['arm_dma','DIAGONAL MAIOR (DMA)'],['arm_ponte','PONTE'],['arm_diametro','DIÂMETRO']].map(([k,l])=>`<div class="fld"><label for="${k}">${l}</label><input id="${k}" inputmode="decimal" placeholder="MM" value="${esc(fmt(p[k])).replace(',00','')}" ${des}></div>`).join('')}
     </div>
@@ -714,7 +714,7 @@ function ligarDetalhe(){
     .forEach(([s,k,f])=>{const e=$(s);if(e)e.onchange=()=>{RASC[k]=f(e.value);sujo();desenharAcoes();};});
   ['arm_mha','arm_mva','arm_ponte','arm_dma','arm_diametro'].forEach(k=>{const e=$('#'+k);if(e)e.onchange=()=>{RASC[k]=num(e.value);sujo();desenharAcoes();};});
   document.querySelectorAll('.modelo').forEach(b=>b.onclick=()=>{RASC.arm_modelo=Number(b.dataset.m);sujo();desenharDetalhe();});
-  document.querySelectorAll('.tipos .chip').forEach(b=>b.onclick=()=>{RASC.arm_tipo=b.dataset.t;RASC.arm_tipo_codigo=b.dataset.c;sujo();desenharDetalhe();});
+  {const t=$('#armTipo');if(t)t.onchange=()=>{const o=t.selectedOptions[0];RASC.arm_tipo=t.value||null;RASC.arm_tipo_codigo=t.value?o.dataset.c:null;sujo();desenharDetalhe();};}
   const u=$('#usarPdv');if(u)u.onclick=()=>{RASC.receita=JSON.parse(JSON.stringify((RASC.pdv||{}).receita||[]));RASC.lente_pdv=((RASC.pdv||{}).lentes||[]).map(l=>l.produto).filter(Boolean)[0]||RASC.lente_pdv;RASC.grau_conferido=false;sujo();desenharDetalhe();};
   const se=$('#salvarEq');if(se)se.onclick=salvarEquivDoPedido;
   document.querySelectorAll('[data-copiar]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copiar);toast('COPIADO: '+b.dataset.copiar);}catch(e){toast('NÃO FOI POSSÍVEL COPIAR.');}});
