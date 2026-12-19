@@ -166,18 +166,23 @@ async function braslabConsultar(numero, tentativa = 1) {
   const st = (texto.match(/\bStatus(?: do pedido)?\s*:?\s*\n?\s*([^\n]{2,60})/i) || [])[1]
   if (st) return { situacao: 'encontrado', status: limparTexto(st), etapas: null }
   // diagnóstico só com os rótulos da tela (sem dados de cliente)
-  // diagnóstico: o que dá para clicar no resultado e como é a tela de Consulta de pedidos
-  const cliques = await page.evaluate(() => [...document.querySelectorAll('a,button,[onclick]')].filter((e) => e.offsetParent)
-    .map((e) => `${e.tagName}|${(e.innerText || e.title || '').replace(/\s+/g, ' ').trim().slice(0, 30)}|${(e.getAttribute('href') || '').slice(0, 80)}|${(e.getAttribute('onclick') || '').slice(0, 80)}|${String(e.className).slice(0, 30)}`)
-    .filter((x) => !/TituloMenu|ItemMenu|BtnSubmenu/.test(x)).slice(-40)).catch(() => [])
-  await page.goto(`${BRASLAB}/consulta`, { waitUntil: 'domcontentloaded' }).catch(() => {})
-  await page.waitForTimeout(5000)
-  const tc = await page.evaluate(() => {
-    const t = document.body?.innerText || ''; const i = t.indexOf('Consulta')
-    return { campos: [...document.querySelectorAll('input,select,button')].filter((e) => e.offsetParent).map((e) => `${e.tagName}:${e.type || ''}:${e.id || e.name || ''}:${e.placeholder || (e.innerText || '').slice(0, 20)}`).slice(0, 40),
-      cab: [...document.querySelectorAll('th')].map((x) => x.innerText.trim()).slice(0, 30), texto: t.slice(t.indexOf('R$ 0,00') + 7, t.indexOf('R$ 0,00') + 1800).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 60) }
-  }).catch(() => ({}))
-  const rotulos = { cliques, consulta: tc }
+  // diagnóstico: abre o menu "três pontos" do pedido e o que ele oferecer de acompanhamento
+  const visiveis = () => page.evaluate(() => [...document.querySelectorAll('a,button,li,[onclick]')].filter((e) => e.offsetParent)
+    .map((e) => `${e.tagName}|${(e.innerText || e.title || '').replace(/\s+/g, ' ').trim().slice(0, 30)}|${(e.getAttribute('href') || '').slice(0, 60)}|${(e.getAttribute('onclick') || '').slice(0, 60)}`)).catch(() => [])
+  const antes = new Set(await visiveis())
+  await page.locator('[onclick*="tresPontos"]').first().click().catch(() => {})
+  await page.waitForTimeout(3000)
+  const menu = (await visiveis()).filter((x) => !antes.has(x)).slice(0, 30)
+  const alvo = page.locator('a,button,li,[onclick]').filter({ hasText: /acompanh|status|rastre|etapa|detalh|andamento|hist/i }).first()
+  let depois = null
+  if (await alvo.isVisible().catch(() => false)) {
+    await alvo.click().catch(() => {})
+    await page.waitForTimeout(4000)
+    depois = await page.evaluate(() => ({ url: location.href,
+      steps: [...document.querySelectorAll('[class*=Step],[class*=step],[class*=Status],[class*=status],[class*=timeline],[class*=Timeline]')].filter((e) => e.offsetParent).map((e) => e.tagName + '.' + String(e.className).slice(0, 40) + '=' + (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60)).slice(0, 40),
+      modal: [...document.querySelectorAll('.modal.show, .modal.in, [class*=modal][style*="block"], [role=dialog]')].map((m) => (m.innerText || '').replace(/\s+/g, ' ').slice(0, 1500)) })).catch(() => ({}))
+  }
+  const rotulos = { menu, depois }
   throw new ErroConsulta('O portal da Braslab mudou ou não respondeu.', 'braslab sem etapas: ' + JSON.stringify(rotulos).slice(0, 4000))
 }
 
