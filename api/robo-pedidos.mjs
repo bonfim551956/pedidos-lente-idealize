@@ -490,7 +490,18 @@ function regraMultifocal(p, R) {
 }
 async function fazer(p, R) {
   passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0
-  const pronta = escolherPronta(p, R)
+  // PEDIDO ESPECIAL (ajustado pelo diretor na tela): pede exatamente o que foi ajustado, sem regras
+  const esp = p.especial && p.especial.modo === 'AJUSTADO' ? p.especial : null
+  if (esp) {
+    if (esp.lab === 'HAYTEK') throw new Error('Pedido especial na HAYTEK: o robô da Haytek ainda não está ligado. Use "Eu faço manual" ou peça ao Claude.')
+    anota(`PEDIDO ESPECIAL ajustado por ${esp.por || '?'}: ${esp.tipo} · ${esp.produto}${esp.servico ? ' · ' + esp.servico : ''} (sem regras)`)
+    if (Array.isArray(esp.receita) && esp.receita.length) p.receita = esp.receita
+    if (esp.obs) p.observacao = [p.observacao, esp.obs].filter(Boolean).join(' · ')
+    const mf = ((((p.pdv || {}).lentes || [])[0] || {}).atributos || {}).categoria === 'multifocal' || (p.receita || []).some((x) => Number(x.ad))
+    if (/PRONT/.test(norm(esp.tipo))) return fazerPronta(p, R, { tipo: mf ? 'MULTIFOCAL SEM CILÍNDRICO' : 'VISÃO SIMPLES', produto: esp.produto, tratamento: '(especial)', especial: true })
+    p.braslab_tipo = mf ? 'MULTIFOCAL' : 'VS SURFAÇADO'; p.braslab_produto = esp.produto; p._servicoEspecial = esp.servico || ''
+  }
+  const pronta = esp ? null : escolherPronta(p, R)
   if (pronta) return fazerPronta(p, R, pronta)
   if (!p.braslab_produto) {
     const rm = regraMultifocal(p, R)
@@ -524,7 +535,7 @@ async function fazer(p, R) {
     if (mva != null && mha != null && mva > mha) e.push('altura maior que a horizontal')
     if (e.length) throw new Error('Medidas da armação inválidas (altura ' + mva + ', horizontal ' + mha + ', diagonal ' + dma + ', ponte ' + pt + '): ' + e.join(', ') + '. Corrija na conferência e aprove de novo.')
   }
-  const servico = servicoSugerido(p, R)
+  const servico = esp ? p._servicoEspecial : servicoSugerido(p, R)
   anota(`modo ${modoEnvio ? 'ENVIAR' : 'TESTE'} · tipo ${p.braslab_tipo} (${tipoCod}) · produto ${p.braslab_produto} · serviço ${servico || 'nenhum'}`)
 
   // antes de tudo: se já existe pedido na Braslab com esta ordem de compra, não faz outro
