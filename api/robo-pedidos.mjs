@@ -237,8 +237,13 @@ async function htmlDe(seletor, n = 2500) {
 async function abrirFinalizar() {
   if (new URL(page.url()).pathname === '/gravarAtacado') return true
   const v = page.getByText(/VISUALIZAR PEDIDO/i).first()
-  if (!(await v.count())) { anota('botão VISUALIZAR PEDIDO não achado'); return false }
-  await v.evaluate((e) => e.click()).catch(() => {}); await page.waitForTimeout(4000)
+  if (await v.count()) { await v.evaluate((e) => e.click()).catch(() => {}); await page.waitForTimeout(4000) }
+  if (new URL(page.url()).pathname !== '/gravarAtacado') {
+    // o carrinho do topo às vezes demora a atualizar e o botão não aparece: abre a tela de finalizar direto
+    anota('botão VISUALIZAR PEDIDO não achado/sem efeito: abrindo /gravarAtacado direto')
+    await page.goto(new URL('/gravarAtacado', page.url()).href, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {})
+    await page.waitForTimeout(3000)
+  }
   await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
   return new URL(page.url()).pathname === '/gravarAtacado'
 }
@@ -786,11 +791,23 @@ async function gradeEstoque(produto, itens, enviar) {
   anota('aviso: ' + aviso)
   await page.locator('.swal2-cancel, .swal2-deny, button:has-text("Continuar Comprando")').first().click({ timeout: 3000 }).catch(() => {})
   await page.waitForTimeout(2000)
-  const qtd = await qtdCarrinho(), esperado = res.filter((r) => r.ok).reduce((a, r) => a + r.lentes / 2, 0)
-  anota(`carrinho: ${qtd} pares (esperado ${esperado})`)
+  const esperado = res.filter((r) => r.ok).reduce((a, r) => a + r.lentes / 2, 0)
+  // o contador do topo demora a atualizar (18/12 leu 0 com 6 pares no carrinho): espera até bater
+  let qtd = -1
+  for (let i = 0; i < 8; i++) {
+    qtd = await qtdCarrinho()
+    if (Math.abs(qtd - esperado) < 0.01) break
+    await page.waitForTimeout(2500)
+    if (i === 3) { await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {}); await page.waitForTimeout(3000) }
+  }
+  anota(`carrinho (topo): ${qtd} pares (esperado ${esperado})`)
   await abrirFinalizar()
   const itF = await itensFinalizar()
   anota('tela de finalizar: ' + itF.linhas.join(' | '))
+  // a quantidade que vale é a da tela de finalizar (linha do produto: "... PR 6,00 R$ ...")
+  const qFin = itF.linhas.map((l) => l.match(/^\s*\d+\s.*?\bPR\s+([\d.,]+)\s+R\$/)).filter(Boolean).reduce((a, m) => a + Number(m[1].replace(/\./g, '').replace(',', '.')), 0)
+  anota(`carrinho (tela de finalizar): ${qFin} pares`)
+  if (qFin > 0) qtd = qFin
   await foto('G2 Tela de finalizar')
   if (!enviar) {
     const ok = await esvaziarCarrinho('fim do teste de estoque'); pusNoCarrinho = !ok
