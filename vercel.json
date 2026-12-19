@@ -1,6 +1,7 @@
 {
   "regions": ["gru1"],
   "functions": {
-    "api/robo-pedidos.mjs": { "maxDuration": 300 }
+    "api/robo-pedidos.mjs": { "maxDuration": 300 },
+    "api/consulta-pedidos.mjs": { "maxDuration": 150 }
   }
 }
