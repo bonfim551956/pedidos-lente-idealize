@@ -90,6 +90,7 @@ async function rpc(fn, corpo) {
 }
 
 async function pagina(lab) {
+  if (navegador && !navegador.isConnected()) { navegador = null; contextos = {} }
   if (contextos[lab]) return contextos[lab].page
   if (!navegador) {
     const exe = await chromiumBin.executablePath()
@@ -120,12 +121,14 @@ async function braslabEntrar(page) {
   const resp = await page.goto(`${BRASLAB}/auth/login?acesso=braslab-prod&sistema=otica`, { waitUntil: 'domcontentloaded' })
   if (resp && resp.status() >= 400) throw new ErroConsulta('A Braslab bloqueou o acesso do robô (código ' + resp.status() + ').')
   if (!new URL(page.url()).pathname.startsWith('/auth')) { contextos.braslab.logado = true; return }
-  const usuario = page.getByPlaceholder('Informe seu login')
-  const achou = await usuario.waitFor().then(() => true).catch(() => false)
+  await page.waitForTimeout(3000)
+  // mesmos campos que o robô de pedidos usa
+  const usuario = page.locator('#usuario, input[name=usuario]').first()
+  const achou = await usuario.waitFor({ timeout: 20000 }).then(() => true).catch(() => false)
   if (!achou) throw new ErroConsulta('O portal da Braslab mudou ou não respondeu.', 'login braslab: ' + JSON.stringify(await diagnostico(page)))
   await usuario.fill(BRASLAB_LOGIN)
-  await page.getByPlaceholder('Informe sua senha').fill(BRASLAB_SENHA)
-  await page.getByRole('button', { name: 'ENTRAR' }).click()
+  await page.locator('#senha, input[name=senha]').first().fill(BRASLAB_SENHA)
+  await page.locator('form button[type=submit], form button:has-text("ENTRAR"), form input[type=submit]').first().click()
   const saiu = await page.waitForURL((u) => !u.pathname.startsWith('/auth'), { timeout: TEMPO_PAGINA }).then(() => true).catch(() => false)
   if (!saiu) {
     const texto = await page.locator('body').innerText().catch(() => '')
@@ -146,8 +149,8 @@ async function braslabConsultar(numero, tentativa = 1) {
   }
   const pronto = await page.waitForFunction(() => {
     const t = document.body?.innerText || ''
-    if (/Nenhum pedido encontrado/i.test(t)) return 'nao'
-    return document.querySelectorAll('.Steps ol li .LabelStep').length > 0 ? 'sim' : false
+    if (/Nenhum pedido encontrado|Pedido n[aã]o encontrado/i.test(t)) return 'nao'
+    return /ID do Pedido\s+\d+/.test(t) ? 'sim' : false
   }, null, { timeout: 40000 }).then((h) => h.jsonValue()).catch(() => null)
   if (!pronto) throw new ErroConsulta('O portal da Braslab mudou ou não respondeu.', 'braslab consulta: ' + JSON.stringify(await diagnostico(page)))
   if (pronto === 'nao') return { situacao: 'nao_localizado' }
@@ -155,11 +158,17 @@ async function braslabConsultar(numero, tentativa = 1) {
   const texto = await page.locator('body').innerText()
   const id = (texto.match(/ID do Pedido\s+(\d+)/) || [])[1]
   if (id !== numero) return { situacao: 'nao_localizado' }
-  await page.waitForTimeout(800)
-  const etapas = await page.$$eval('.Steps ol li', etapasDaPagina)
+  await page.waitForTimeout(1500)   // termina de desenhar os selos das etapas
+  const etapas = await page.$$eval('.Steps ol li', etapasDaPagina).catch(() => [])
   const r = statusBraslab(etapas)
-  if (!r) throw new ErroConsulta('O portal da Braslab mudou ou não respondeu.', 'braslab sem etapas')
-  return { situacao: 'encontrado', status: r.status, etapas: r.etapas }
+  if (r) return { situacao: 'encontrado', status: r.status, etapas: r.etapas }
+  // sem a linha de etapas: usa o campo "Status" da própria tela
+  const st = (texto.match(/\bStatus(?: do pedido)?\s*:?\s*\n?\s*([^\n]{2,60})/i) || [])[1]
+  if (st) return { situacao: 'encontrado', status: limparTexto(st), etapas: null }
+  // diagnóstico só com os rótulos da tela (sem dados de cliente)
+  const rotulos = await page.evaluate(() => [...new Set([...document.querySelectorAll('label,th,h1,h2,h3,h4,h5,[class*=Step],[class*=status],[class*=Status]')]
+    .map((e) => (e.className && typeof e.className === 'string' ? e.className.split(' ')[0] + ':' : '') + (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 30)))].slice(0, 40)).catch(() => [])
+  throw new ErroConsulta('O portal da Braslab mudou ou não respondeu.', 'braslab sem etapas: ' + JSON.stringify(rotulos).slice(0, 900))
 }
 
 // ---------- Haytek ----------
@@ -247,7 +256,9 @@ async function processar(item, falhas) {
     return r.situacao
   } catch (e) {
     falhas.push(`[${alvo.laboratorio}] ${String(e.message || e).slice(0, 200)}`)
-    if (contextos[alvo.laboratorio]) { await contextos[alvo.laboratorio].context.close().catch(() => {}); delete contextos[alvo.laboratorio] }
+    // a sessão pode ter ficado num estado ruim: começa do zero na próxima (fecha o navegador inteiro; fechar só
+    // a aba derruba o Chromium da Vercel)
+    await navegador?.close().catch(() => {}); navegador = null; contextos = {}
     await rpc('consulta_pedido_robo_resultado', {
       p_numero: alvo.numero, p_situacao: 'erro', p_status: null, p_etapas: null, p_erro: e.publico || 'Não foi possível consultar o laboratório.',
     }).catch(() => {})
