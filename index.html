@@ -33,6 +33,10 @@ main.det{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:16p
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{border:1px solid #D1D5DB;background:#FAFAFA;border-radius:999px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;min-height:32px}
 .chip[aria-pressed=true]{background:#0E7490;border-color:#0E7490;color:#FAFAFA}
+/* fila: etapas uma embaixo da outra, largura toda, nome à esquerda e quantidade à direita */
+#filtros{flex-direction:column;flex-wrap:nowrap}
+#filtros .chip{width:100%;display:flex;justify-content:space-between;align-items:center;border-radius:8px;padding:8px 12px;min-height:40px;font-size:13px;text-align:left}
+#filtros .chip b{font-weight:700}
 .card{background:#FFFFFE;border:1px solid #E5E7EB;border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:12px}
 .item{text-align:left;background:#FFFFFE;border:1px solid #E5E7EB;border-radius:8px;padding:12px 16px;cursor:pointer;display:flex;flex-direction:column;gap:2px;width:100%}
 .item[aria-current=true]{border:2px solid #0E7490;padding:11px 15px}
@@ -357,7 +361,7 @@ async function carregar(avisar){
 function desenharFiltros(){
   const ordem=['A_CONFERIR','AGUARDANDO_APROVACAO','APROVADO','MANUAL','ENVIADO','DEVOLVIDO','CANCELADO'];
   const c={};PED.forEach(p=>c[p.status]=(c[p.status]||0)+1);
-  $('#filtros').innerHTML=ordem.map(s=>`<button type="button" class="chip" data-s="${s}" aria-pressed="${FILTRO===s}">${ROT[s].split(' ·')[0]} · ${c[s]||0}</button>`).join('');
+  $('#filtros').innerHTML=ordem.map(s=>`<button type="button" class="chip" data-s="${s}" aria-pressed="${FILTRO===s}"><span>${ROT[s].split(' ·')[0]}</span><b>${c[s]||0}</b></button>`).join('');
   $('#filtros').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{FILTRO=b.dataset.s;desenharFiltros();desenharLista();});
 }
 function visiveis(){
