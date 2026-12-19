@@ -48,7 +48,7 @@ main.det{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:16p
 .item .l1{display:flex;justify-content:space-between;gap:8px}
 .muted{color:#4B5563;font-size:12px}
 .st{font-size:12px;font-weight:700;letter-spacing:.02em}
-.st-A_CONFERIR{color:#B45309}.st-AGUARDANDO_APROVACAO{color:#1D4ED8}.st-APROVADO{color:#047857}.st-ENVIADO{color:#047857}.st-DEVOLVIDO{color:#B91C1C}.st-CANCELADO{color:#6B7280}
+.st-A_CONFERIR{color:#B45309}.st-AGUARDANDO_APROVACAO{color:#1D4ED8}.st-APROVADO{color:#047857}.st-ENVIADO{color:#047857}.st-ENTREGUE{color:#065F46}.st-MANUAL{color:#1A1A1A}.st-DEVOLVIDO{color:#B91C1C}.st-CANCELADO{color:#6B7280}
 .etapas{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .etapas li{padding:8px 12px;border-radius:8px;background:#F3F4F6;color:#374151;font-size:12px;font-weight:600}
 .etapas li.feito{background:#ECFDF5;color:#065F46}
@@ -235,10 +235,10 @@ const TIPOS_PRODUTO=['VISÃO SIMPLES','VISÃO SIMPLES SURFAÇADO','MULTIFOCAL','
 const TIPOS_ARM=[['NENHUM','0'],['ZILO','1'],['METAL','2'],['FIO DE NYLON','3'],['FIO DE AÇO','4'],['BALGRIFF','5'],['SEGURANÇA','6'],['PINO DUP./TAMBOR','8'],['OPTYL','10'],['SEGURANÇA OPTYL','11'],['SEGURANÇA ZILO','12']];
 // Desenho simplificado de cada modelo da Braslab (13 a 21): uma lente; a outra é espelhada
 const MOD={13:'M8 12 Q8 8 12 8 H50 Q54 8 54 12 V30 Q54 40 44 40 H18 Q8 40 8 30 Z',14:'M6 10 Q30 4 54 12 Q53 34 40 40 H18 Q8 38 6 10 Z',15:'M8 10 H54 Q55 30 40 40 Q20 44 10 30 Q6 20 8 10 Z',16:'M14 24 A17 17 0 1 0 48 24 A17 17 0 1 0 14 24 Z',17:'M6 14 Q30 6 55 12 Q51 32 34 35 H20 Q8 32 6 14 Z',18:'M8 6 H54 V38 Q54 43 49 43 H13 Q8 43 8 38 Z',19:'M10 12 Q30 5 52 12 Q55 30 40 40 Q24 44 14 36 Q6 26 10 12 Z',20:'M8 9 H54 Q54 32 42 40 H20 Q8 32 8 9 Z',21:'M8 12 Q8 7 14 7 H48 Q54 7 54 13 V28 Q54 40 42 40 H20 Q8 40 8 28 Z'};
-const ROT={A_CONFERIR:'A CONFERIR',AGUARDANDO_APROVACAO:'AGUARDANDO APROVAÇÃO',APROVADO:'APROVADO · AGUARDANDO ROBÔ',ENVIADO:'ENVIADO À BRASLAB',DEVOLVIDO:'DEVOLVIDO À LOJA',MANUAL:'MANUAL · DIEGO FAZENDO',CANCELADO:'CANCELADO'};
+const ROT={A_CONFERIR:'A CONFERIR',AGUARDANDO_APROVACAO:'AGUARDANDO APROVAÇÃO',APROVADO:'APROVADO · AGUARDANDO ROBÔ',ENVIADO:'ENVIADO AO LAB',ENTREGUE:'LENTE ENTREGUE',DEVOLVIDO:'DEVOLVIDO À LOJA',MANUAL:'MANUAL · DIEGO FAZENDO',CANCELADO:'CANCELADO'};
 
 // sem robo_print (prints do robô, ~1 MB cada): a tela não usa e deixava a fila lenta
-const COLS='id,unidade,os,cliente,vendedor,dt_venda,pdv,pdv_atualizado_em,status,receita,grau_conferido,grau_conferido_por,grau_conferido_em,lente_pdv,braslab_tipo,braslab_produto,braslab_codigo,braslab_valor,arm_modelo,arm_tipo,arm_tipo_codigo,arm_mha,arm_mva,arm_ponte,arm_dma,arm_diametro,arm_situacao,observacao,enviado_aprovacao_por,enviado_aprovacao_em,aprovado_por,aprovado_em,devolvido_motivo,devolvido_por,devolvido_em,braslab_pedido,enviado_em,historico,created_at,updated_at,os_card_id,oculos,letra,valor_venda,robo_situacao,robo_mensagem,robo_em,robo_tentativas,braslab_servico,braslab_modo,especial';
+const COLS='id,unidade,os,cliente,vendedor,dt_venda,pdv,pdv_atualizado_em,status,receita,grau_conferido,grau_conferido_por,grau_conferido_em,lente_pdv,braslab_tipo,braslab_produto,braslab_codigo,braslab_valor,arm_modelo,arm_tipo,arm_tipo_codigo,arm_mha,arm_mva,arm_ponte,arm_dma,arm_diametro,arm_situacao,observacao,enviado_aprovacao_por,enviado_aprovacao_em,aprovado_por,aprovado_em,devolvido_motivo,devolvido_por,devolvido_em,braslab_pedido,enviado_em,historico,created_at,updated_at,os_card_id,oculos,letra,valor_venda,robo_situacao,robo_mensagem,robo_em,robo_tentativas,braslab_servico,braslab_modo,especial,lente_chegou_em';
 let REGRAS={}, FIN={}; let U=null, PED=[], SEL=null, FILTRO='A_CONFERIR', EQ=[], RASC=null, IMG={};
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -364,7 +364,7 @@ async function carregar(avisar){
   finally{CARREGANDO=false;if(DE_NOVO){DE_NOVO=false;carregar();}}
 }
 function desenharFiltros(){
-  const ordem=['A_CONFERIR','AGUARDANDO_APROVACAO','APROVADO','MANUAL','ENVIADO','DEVOLVIDO','CANCELADO'];
+  const ordem=['A_CONFERIR','AGUARDANDO_APROVACAO','APROVADO','MANUAL','ENVIADO','ENTREGUE','DEVOLVIDO','CANCELADO'];
   const c={},at={};PED.forEach(p=>{c[p.status]=(c[p.status]||0)+1;const a=atraso(p);if(a&&!a.justificado)at[p.status]=(at[p.status]||0)+1;});
   $('#filtros').innerHTML=ordem.map(s=>`<button type="button" class="chip" data-s="${s}" aria-pressed="${FILTRO===s}"><span>${ROT[s].split(' ·')[0]}${at[s]?` <em class="atrN">${at[s]} ATRASADO${at[s]>1?'S':''}</em>`:''}</span><b>${c[s]||0}</b></button>`).join('');
   $('#filtros').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{FILTRO=b.dataset.s;desenharFiltros();desenharLista();});
@@ -405,7 +405,7 @@ function espRasc(){const p=RASC;if(!p._e){const e=p.especial||{};
     modelo:e.modelo??p.arm_modelo??null,obs:e.obs||'',receita:JSON.parse(JSON.stringify(e.receita||p.receita||[]))};}return p._e;}
 function blocoEspecial(p){
   const e=p.especial;
-  let topo=e&&e.modo==='AJUSTADO'&&p.status!=='ENVIADO'?`<div class="aviso am" style="margin-bottom:0"><strong>PEDIDO ESPECIAL:</strong> O ROBÔ VAI PEDIR EXATAMENTE O QUE FOI AJUSTADO — ${esc(e.lab)} · ${esc(e.lab==='HAYTEK'?e.linha+' '+e.material+' · '+e.tratamento:e.produto+(e.servico?' · '+e.servico:''))}. AJUSTADO POR ${esc(e.por||'')}.</div>`:'';
+  let topo=e&&e.modo==='AJUSTADO'&&!['ENVIADO','ENTREGUE'].includes(p.status)?`<div class="aviso am" style="margin-bottom:0"><strong>PEDIDO ESPECIAL:</strong> O ROBÔ VAI PEDIR EXATAMENTE O QUE FOI AJUSTADO — ${esc(e.lab)} · ${esc(e.lab==='HAYTEK'?e.linha+' '+e.material+' · '+e.tratamento:e.produto+(e.servico?' · '+e.servico:''))}. AJUSTADO POR ${esc(e.por||'')}.</div>`:'';
   if(p.status==='MANUAL')return `<section class="card" id="especial">
     <div class="rodape"><h2 style="font-size:18px">PEDIDO MANUAL</h2><span class="muted">O ROBÔ NÃO MEXE NESTE PEDIDO</span></div>
     <p class="muted" style="margin:0 0 8px">FAÇA O PEDIDO NO PORTAL DO LABORATÓRIO COM OS DADOS ABAIXO E DEPOIS INFORME O NÚMERO.</p>
@@ -553,7 +553,7 @@ function blocoFin(p){
 // mudança vinda do PDV: depois de enviado à Braslab (vermelho) ou que devolveu o pedido para conferência (amarelo)
 function mudouPdv(p){
   const h=(p.historico||[]).slice().reverse();
-  if(p.status==='ENVIADO'){const x=h.find(e=>String(e.acao||'').startsWith('VENDA ALTERADA NO PDV DEPOIS'));
+  if(['ENVIADO','ENTREGUE'].includes(p.status)){const x=h.find(e=>String(e.acao||'').startsWith('VENDA ALTERADA NO PDV DEPOIS'));
     if(x&&(!p.enviado_em||new Date(x.em)>new Date(p.enviado_em)))return {tipo:'vm',x};return null;}
   if(p.status==='A_CONFERIR'){const x=h[0];if(x&&String(x.acao||'').includes('VOLTOU PARA CONFERÊNCIA'))return {tipo:'am',x};}
   return null;}
@@ -574,7 +574,7 @@ function rx(o){RASC.receita=RASC.receita||[{olho:'OD'},{olho:'OE'}];let r=RASC.r
 function desenharDetalhe(){
   const p=RASC,ed=editavel(),des=ed?'':'disabled',el=editaLente(),desL=el?'':'disabled';
   const st=p.status;
-  const et=[['VENDA NO PDV',1],['CONFERÊNCIA ADM',st==='A_CONFERIR'||st==='DEVOLVIDO'?0:1],['APROVAÇÃO',st==='AGUARDANDO_APROVACAO'?0:(['APROVADO','ENVIADO'].includes(st)?1:-1)],['ROBÔ ENVIA À BRASLAB',st==='ENVIADO'?1:(st==='APROVADO'?0:-1)]];
+  const et=[['VENDA NO PDV',1],['CONFERÊNCIA ADM',st==='A_CONFERIR'||st==='DEVOLVIDO'?0:1],['APROVAÇÃO',st==='AGUARDANDO_APROVACAO'?0:(['APROVADO','ENVIADO','ENTREGUE'].includes(st)?1:-1)],['PEDIDO NO LAB',['ENVIADO','ENTREGUE'].includes(st)?1:(st==='APROVADO'?0:-1)],['LENTE ENTREGUE',st==='ENTREGUE'?1:(st==='ENVIADO'?0:-1)]];
   const campos=['esf','cil','eixo','ad','esf_perto','dnp','alt'],rot={esf:'ESF. LONGE',esf_perto:'ESF. PERTO',cil:'CIL.',eixo:'EIXO',ad:'ADIÇÃO',dnp:'DNP',alt:'ALTURA'};
   const fmtC=(k,v)=>v==null||v===''?'':(['esf','esf_perto','cil','ad'].includes(k)?sinal(v):String(v).replace('.',','));
   const linhaRx=o=>`<tr><td style="font-weight:700;text-align:left;padding-left:8px">${o}</td>${campos.map(k=>{const v=rx(o)[k],pv=rxPdv(o)[k];const dif=(v??null)!==(pv??null);
@@ -592,6 +592,7 @@ function desenharDetalhe(){
     <ol class="etapas">${et.map(([n,s])=>`<li class="${s===1?'feito':s===0?'agora':''}">${n}${s===1?' ✓':''}</li>`).join('')}</ol>
     ${(a=>!a?'':!a.justificado?`<div class="aviso vm" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span><strong>ATRASADO HÁ ${fmtAtraso(a.h)}</strong> SEM SER PEDIDO (CONTA DESDE QUE O PEDIDO ENTROU, SEM DOMINGO). ELE FICA NO TOPO DA FILA ATÉ ALGUÉM JUSTIFICAR.${a.j?' ÚLTIMA JUSTIFICATIVA: '+esc(a.j.motivo||'')+' — '+esc(a.j.por||''):''}</span><button type="button" class="btn perigo" id="aJustificar">JUSTIFICAR ATRASO</button></div>`
       :`<div class="aviso am"><strong>ATRASADO HÁ ${fmtAtraso(a.h)} · JUSTIFICADO:</strong> ${esc(a.j.motivo||'')} — ${esc(a.j.por||'')} EM ${new Date(a.j.em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}. SE CONTINUAR PARADO, VOLTA A PEDIR JUSTIFICATIVA EM 24H.</div>`)(atraso(p))}
+    ${st==='ENTREGUE'?`<div class="aviso" style="background:#ECFDF5;border-color:#6EE7B7;color:#065F46"><strong>LENTE ENTREGUE</strong>${p.lente_chegou_em?' EM '+new Date(p.lente_chegou_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''}${p.enviado_em&&p.lente_chegou_em?' · '+Math.max(0,Math.round((new Date(p.lente_chegou_em)-new Date(p.enviado_em))/86400000))+' DIA(S) DEPOIS DO PEDIDO':''} · O CARD FOI PARA MONTAGEM NO SISTEMA ADM.</div>`:''}
     ${st==='DEVOLVIDO'?`<div class="aviso vm"><strong>DEVOLVIDO:</strong> ${esc(p.devolvido_motivo||'')} — ${esc(p.devolvido_por||'')}</div>`:''}
     ${(m=>m?(m.tipo==='vm'?`<div class="aviso vm"><strong>A VENDA FOI ALTERADA NO PDV DEPOIS DO PEDIDO NA BRASLAB (${esc(m.x.motivo||'')}).</strong> O PEDIDO ${esc(p.braslab_pedido||'')} NÃO MUDA SOZINHO — RESOLVA COM O LABORATÓRIO.</div>`
       :`<div class="aviso am"><strong>VOLTOU PARA CONFERÊNCIA:</strong> A VENDA MUDOU NO PDV (${esc(m.x.motivo||'')}). OS DADOS JÁ FORAM ATUALIZADOS — CONFIRA DE NOVO.</div>`):'')(mudouPdv(p))}
@@ -637,7 +638,7 @@ function desenharDetalhe(){
     <div class="fld"><label for="obs">OBSERVAÇÃO PARA O LABORATÓRIO</label><textarea id="obs" rows="2" ${des}>${esc(p.observacao||'')}</textarea></div>
   </section>
 
-  ${APROVA.includes(U.r)&&['APROVADO','ENVIADO'].includes(p.status)?`<section class="card">
+  ${APROVA.includes(U.r)&&['APROVADO','ENVIADO','ENTREGUE'].includes(p.status)?`<section class="card">
     <div class="rodape"><h2 style="font-size:18px">4. FAZER O PEDIDO NA BRASLAB</h2><a href="https://web.braslaboptical.com.br/laboratorio" target="_blank" rel="noopener" class="btn min" style="display:inline-flex;align-items:center;text-decoration:none">ABRIR WEBPEDIDOS</a></div>
     <p class="muted" style="margin:0">DADOS NA ORDEM DAS ABAS DO WEBPEDIDOS (LENTES + SERVIÇOS). CLIQUE EM COPIAR E COLE NO PORTAL.</p>
     ${blocoBraslab(p)}
