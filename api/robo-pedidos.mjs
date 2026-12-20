@@ -503,6 +503,13 @@ async function fazer(p, R) {
   }
   const pronta = esp ? null : escolherPronta(p, R)
   if (pronta) return fazerPronta(p, R, pronta)
+  // LENTE ESCOLHIDA NA CONFERÊNCIA (sem regra de pronta): visão simples e multifocal acabado vão por "Lentes prontas"
+  // com exatamente a lente escolhida (aprovado pelo Diego em 20/12/2026)
+  if (!esp && p.braslab_produto && ['VISAO SIMPLES', 'MULTIFOCAL ACABADO'].includes(norm(p.braslab_tipo))) {
+    const vs = norm(p.braslab_tipo) === 'VISAO SIMPLES'
+    anota(`lente escolhida na conferência: ${p.braslab_tipo} · ${p.braslab_produto}`)
+    return fazerPronta(p, R, { tipo: vs ? 'VISÃO SIMPLES' : 'MULTIFOCAL SEM CILÍNDRICO', produto: p.braslab_produto, tratamento: '(escolhida na conferência)', especial: true })
+  }
   if (!p.braslab_produto) {
     const rm = regraMultifocal(p, R)
     if (rm) {
@@ -521,7 +528,7 @@ async function fazer(p, R) {
     }
   }
   const rx = (o) => (p.receita || []).find((x) => x.olho === o) || {}
-  const tipoCod = TIPO_COD[norm(p.braslab_tipo) === 'VS SURFACADO' ? 'VS SURFAÇADO' : (p.braslab_tipo || '').toUpperCase()]
+  const tipoCod = TIPO_COD[['VS SURFACADO', 'VISAO SIMPLES SURFACADO'].includes(norm(p.braslab_tipo)) ? 'VS SURFAÇADO' : (p.braslab_tipo || '').toUpperCase()]
   if (!p.braslab_produto || !tipoCod) throw new Error('Pedido sem tipo/produto da Braslab.')
   // visão simples vai por "Lentes prontas" (ainda não automatizado): o robô não faz, para não pedir pelo caminho errado
   if (tipoCod === 'L') throw new Error('VISÃO SIMPLES sem regra de lente pronta para esta lente: o diretor decide (faça manualmente e marque como enviado).')
