@@ -498,8 +498,14 @@ async function fazer(p, R) {
     if (Array.isArray(esp.receita) && esp.receita.length) p.receita = esp.receita
     if (esp.obs) p.observacao = [p.observacao, esp.obs].filter(Boolean).join(' · ')
     const mf = ((((p.pdv || {}).lentes || [])[0] || {}).atributos || {}).categoria === 'multifocal' || (p.receita || []).some((x) => Number(x.ad))
-    if (/PRONT/.test(norm(esp.tipo))) return fazerPronta(p, R, { tipo: mf ? 'MULTIFOCAL SEM CILÍNDRICO' : 'VISÃO SIMPLES', produto: esp.produto, tratamento: '(especial)', especial: true })
-    p.braslab_tipo = mf ? 'MULTIFOCAL' : 'VS SURFAÇADO'; p.braslab_produto = esp.produto; p._servicoEspecial = esp.servico || ''
+    // tipo do especial = tipo de produto da Braslab (qualquer lente do laboratório; antigos: LENTES PRONTAS / LENTES + SERVIÇOS)
+    const T = norm(esp.tipo)
+    if (/PRONT/.test(T) || T === 'VISAO SIMPLES' || T === 'MULTIFOCAL ACABADO') {
+      const mfP = T === 'MULTIFOCAL ACABADO' || (/PRONT/.test(T) && mf)
+      return fazerPronta(p, R, { tipo: mfP ? 'MULTIFOCAL SEM CILÍNDRICO' : 'VISÃO SIMPLES', produto: esp.produto, tratamento: '(especial)', especial: true })
+    }
+    p.braslab_tipo = ({ 'MULTIFOCAL': 'MULTIFOCAL', 'BIFOCAL': 'BIFOCAL', 'VISAO INTERMEDIARIA': 'INTERMEDIÁRIA', 'VISAO SIMPLES SURFACADO': 'VS SURFAÇADO' })[T] || (mf ? 'MULTIFOCAL' : 'VS SURFAÇADO')
+    p.braslab_produto = esp.produto; p._servicoEspecial = esp.servico || ''
   }
   const pronta = esp ? null : escolherPronta(p, R)
   if (pronta) return fazerPronta(p, R, pronta)
