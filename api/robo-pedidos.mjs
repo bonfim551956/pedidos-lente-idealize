@@ -52,6 +52,7 @@ const PERIGO = /(enviar|gravar|salvar|finaliz|confirmar|incluirpedido|novopedido
 let modoEnvio = false
 let liberaCarrinho = false
 let pusNoCarrinho = false
+let lentePedida = null   // tipo e lente que o robô realmente pediu (gravados no pedido para a tela mostrar)
 
 async function abrir() {
   const exe = await chromiumBin.executablePath()   // extrai o Chromium e as bibliotecas em /tmp
@@ -323,6 +324,7 @@ async function fazerProntaTeste(p, R, regra) {
     if (!v) throw new Error(`Cilíndrico ${grau(-cilMax)} pede a versão "ACIMA DE 2.00" de ${regra.produto}, mas ela não apareceu na Braslab.`)
     produto = v; anota(`cilíndrico acima de -2,00 → usa ${v}`)
   }
+  lentePedida = { braslab_tipo: multifocal ? 'MULTIFOCAL ACABADO' : 'VISÃO SIMPLES', braslab_produto: produto }
   const abriu = await page.evaluate((alvo) => {
     const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
     const el = [...document.querySelectorAll('a,button,div,h5,h6,span,p')].filter((e) => e.offsetParent && n(e.textContent) === alvo)[0]
@@ -550,6 +552,7 @@ async function fazer(p, R) {
   }
   const servico = esp ? p._servicoEspecial : servicoSugerido(p, R)
   anota(`modo ${modoEnvio ? 'ENVIAR' : 'TESTE'} · tipo ${p.braslab_tipo} (${tipoCod}) · produto ${p.braslab_produto} · serviço ${servico || 'nenhum'}`)
+  lentePedida = { braslab_tipo: ({ S: 'VISÃO SIMPLES SURFAÇADO', M: 'MULTIFOCAL', B: 'BIFOCAL', I: 'VISÃO INTERMEDIÁRIA', A: 'MULTIFOCAL ACABADO' })[tipoCod] || p.braslab_tipo, braslab_produto: p.braslab_produto }
 
   // antes de tudo: se já existe pedido na Braslab com esta ordem de compra, não faz outro
   await entrar()
@@ -983,10 +986,12 @@ async function principal(token) {
       // ordem de compra: OS sozinha, ou OS-óculos quando a mesma OS tem mais de um pedido (6183-1, 6183-2)
       const irmaos = await adm(`pedidos_lente?select=id&os_card_id=eq.${encodeURIComponent(p.os_card_id || '')}&status=neq.CANCELADO`).catch(() => [])
       p.oc = (irmaos || []).length > 1 ? `${p.os}-${p.oculos || 1}` : String(p.os)
+      lentePedida = null
       const out = await fazer(p, R)
       const agora = new Date().toISOString()
       const corpo = { robo_situacao: out.situacao, robo_mensagem: JSON.stringify(out.relatorio).slice(0, 60000), robo_print: JSON.stringify(prints), robo_em: agora }
       if (out.situacao === 'ENVIADO' && out.pedido) {
+        if (lentePedida && !out.jaExistia) Object.assign(corpo, lentePedida)   // a tela mostra a lente que foi pedida de fato
         Object.assign(corpo, { status: 'ENVIADO', braslab_pedido: String(out.pedido), enviado_em: agora,
           historico: [...(p.historico || []), { em: agora, por: 'ROBÔ', acao: (out.jaExistia ? 'JÁ EXISTIA NA BRASLAB · PEDIDO ' : 'ENVIADO À BRASLAB · PEDIDO ') + out.pedido }] })
       }
