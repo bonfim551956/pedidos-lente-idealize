@@ -111,6 +111,9 @@ dialog::backdrop{background:rgba(15,15,15,.5)}
 .pick li.vazio{cursor:default;color:#6B7280}.pick li.vazio:hover{background:transparent}
 .pick[aria-disabled="true"]{opacity:.6;pointer-events:none}
 .pickSel{font-size:12px;color:#065F46;font-weight:600}
+.pickAtual{display:none;width:100%;min-height:44px;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border:0;background:#E6F4F1;color:#0F172A;font-weight:700;font-size:14px;text-align:left;cursor:pointer}
+.pickAtual span{flex:none;font-size:12px;font-weight:700;color:#0E7490;border:1px solid #0E7490;border-radius:6px;padding:4px 8px;background:#FAFAFA}
+.pick[data-aberto="0"] .pickAtual{display:flex}.pick[data-aberto="0"] .pickCorpo{display:none}
 </style>
 </head>
 <body>
@@ -278,9 +281,9 @@ async function catalogo1(tipo){
 // caixa com todas as lentes do tipo escolhido + lupa para buscar pelo nome; clicar escolhe a lente
 const LUPA='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
 function pickHTML(id,tipo,valor,dis){
-  return `<div class="pick" id="${id}" ${dis?'aria-disabled="true"':''}><div class="busca">${LUPA}<input id="${id}Busca" type="search" placeholder="${tipo?'BUSCAR PELO NOME DA LENTE':'ESCOLHA O TIPO PRIMEIRO'}" aria-label="Buscar lente pelo nome" ${tipo&&!dis?'':'disabled'}><span id="${id}N"></span></div>
-    <ul role="listbox" id="${id}Lista" aria-label="Lentes disponíveis"><li class="vazio">${tipo?'CARREGANDO AS LENTES DA BRASLAB…':'ESCOLHA O TIPO NA BRASLAB PARA VER AS LENTES.'}</li></ul></div>
-    <div class="pickSel" id="${id}Sel">${valor?'ESCOLHIDA: '+esc(valor):''}</div>`;
+  return `<div class="pick" id="${id}" data-aberto="${valor?'0':'1'}" ${dis?'aria-disabled="true"':''}><button type="button" class="pickAtual" id="${id}Atual" aria-expanded="false"><b id="${id}Nome">${esc(valor||'')}</b><span>TROCAR LENTE</span></button><div class="pickCorpo"><div class="busca">${LUPA}<input id="${id}Busca" type="search" placeholder="${tipo?'BUSCAR PELO NOME DA LENTE':'ESCOLHA O TIPO PRIMEIRO'}" aria-label="Buscar lente pelo nome" ${tipo&&!dis?'':'disabled'}><span id="${id}N"></span></div>
+    <ul role="listbox" id="${id}Lista" aria-label="Lentes disponíveis"><li class="vazio">${tipo?'CARREGANDO AS LENTES DA BRASLAB…':'ESCOLHA O TIPO NA BRASLAB PARA VER AS LENTES.'}</li></ul></div></div>
+    <div class="pickSel" id="${id}Sel"></div>`;
 }
 async function ligarPick(id,tipo,valor,aoEscolher){
   const box=$('#'+id);if(!box||!tipo)return;
@@ -291,8 +294,9 @@ async function ligarPick(id,tipo,valor,aoEscolher){
     const l=nomes.filter(x=>{const t=tira(x);return q.every(w=>t.includes(w));});
     n.textContent=l.length+' DE '+nomes.length;
     ul.innerHTML=l.length?l.slice(0,400).map(x=>`<li role="option" tabindex="-1" aria-selected="${x===atual}">${esc(x)}</li>`).join('')+(l.length>400?`<li class="vazio">MAIS ${l.length-400} LENTES · REFINE A BUSCA</li>`:''):'<li class="vazio">NENHUMA LENTE COM ESSE NOME.</li>';
-    ul.querySelectorAll('li[role="option"]').forEach(li=>li.onclick=()=>{atual=li.textContent;$('#'+id+'Sel').textContent='ESCOLHIDA: '+atual;pinta();aoEscolher(atual);});};
+    ul.querySelectorAll('li[role="option"]').forEach(li=>li.onclick=()=>{atual=li.textContent;$('#'+id+'Nome').textContent=atual;box.dataset.aberto='0';busca.value='';pinta();aoEscolher(atual);});};
   busca.oninput=pinta;pinta();
+  $('#'+id+'Atual').onclick=()=>{box.dataset.aberto='1';busca.focus();const s=ul.querySelector('[aria-selected="true"]');if(s)s.scrollIntoView({block:'nearest'});};
   const s=ul.querySelector('[aria-selected="true"]');if(s)s.scrollIntoView({block:'nearest'});
 }
 function toast(t){const d=document.createElement('div');d.className='toast';d.setAttribute('role','status');d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),2800);}
@@ -652,7 +656,7 @@ function desenharDetalhe(){
     <div class="rodape"><h2 style="font-size:18px">2. LENTE</h2><span class="muted">${APROVA.includes(U.r)?'O PRODUTO DA BRASLAB É ESCOLHIDO POR QUEM FAZ O PEDIDO':'CONFIRA SE É A LENTE DA RECEITA. SE ESTIVER ERRADA, CORRIJA NA OS DO PDV'}</span></div>
     <div class="grid3" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
       <div style="padding:12px;border-radius:8px;background:#F5F5F5"><div class="muted">ESCOLHIDA NA VENDA (PDV)</div><strong>${esc(p.lente_pdv||'—')}</strong></div>
-      ${(()=>{const g=regraDe(p);return g?`<div style="padding:12px;border-radius:8px;background:#E6F4F1"><div class="muted">O ROBÔ VAI PEDIR EM ${g.via}</div><strong>${esc(g.produto)}</strong>${g.manual?'<div class="muted">ESCOLHIDA NA CONFERÊNCIA</div>':g.via==='LENTES PRONTAS'?'<div class="muted">PELA REGRA DE LENTE PRONTA · NÃO PRECISA ESCOLHER</div>':g.manual?'<div class="muted">ESCOLHIDA À MÃO</div>':'<div class="muted">PELA REGRA DE LENTE · NÃO PRECISA ESCOLHER</div>'}</div>`:`<div style="padding:12px;border-radius:8px;background:#FDF2E3"><div class="muted">SEM REGRA PARA ESTA LENTE</div><strong>ESCOLHA O PRODUTO NA BRASLAB</strong></div>`;})()}
+      ${(()=>{const g=regraDe(p);return g?`<div style="padding:12px;border-radius:8px;background:#E6F4F1"><div class="muted">${g.feito?'LENTE PEDIDA NO LABORATÓRIO':g.especial?'PEDIDO ESPECIAL · O ROBÔ VAI PEDIR NA '+g.via:'O ROBÔ VAI PEDIR EM '+g.via}</div><strong>${esc(g.produto)}</strong>${g.feito?`<div class="muted">${esc(g.tipo||'')}${p.braslab_pedido?' · PEDIDO '+esc(p.braslab_pedido):''}</div>`:g.especial?`<div class="muted">${esc(g.tipo||'')} · ESCOLHIDA NO PEDIDO ESPECIAL</div>`:g.manual?'<div class="muted">ESCOLHIDA NA CONFERÊNCIA</div>':g.via==='LENTES PRONTAS'?'<div class="muted">PELA REGRA DE LENTE PRONTA · NÃO PRECISA ESCOLHER</div>':g.manual?'<div class="muted">ESCOLHIDA À MÃO</div>':'<div class="muted">PELA REGRA DE LENTE · NÃO PRECISA ESCOLHER</div>'}</div>`:`<div style="padding:12px;border-radius:8px;background:#FDF2E3"><div class="muted">SEM REGRA PARA ESTA LENTE</div><strong>ESCOLHA O PRODUTO NA BRASLAB</strong></div>`;})()}
       ${APROVA.includes(U.r)&&!prontaDe(p)?`<div class="fld"><label for="bTipo">TIPO NA BRASLAB</label><select id="bTipo" ${desL}><option value="">SELECIONE</option>${TIPOS_PRODUTO.map(t=>`<option ${p.braslab_tipo===t?'selected':''}>${t}</option>`).join('')}</select></div>
       <div class="fld" style="grid-column:1/-1"><label for="bProdBusca">PRODUTO NA BRASLAB · CLIQUE NA LENTE PARA ESCOLHER</label>${pickHTML('bProd',p.braslab_tipo,p.braslab_produto,!!desL)}</div>
       <div class="fld"><label for="bValor">VALOR NA BRASLAB (R$)</label><input id="bValor" inputmode="decimal" value="${esc(fmt(p.braslab_valor))}" ${desL}></div>`:''}
@@ -735,6 +739,8 @@ function prontaDe(p){
   return (REGRAS.prontas||[]).find(r=>r.tipo===tipo&&String(r.tratamento||'').toUpperCase()===trat&&(!r.indice||String(r.indice)===idx))||null;
 }
 function regraDe(p){
+  if(['ENVIADO','ENTREGUE'].includes(p.status)&&p.braslab_produto)return {via:'',feito:true,tipo:p.braslab_tipo,produto:p.braslab_produto};
+  const e=p.especial;if(e&&e.modo==='AJUSTADO')return {via:e.lab==='HAYTEK'?'HAYTEK':'BRASLAB',especial:true,tipo:e.tipo,produto:e.lab==='HAYTEK'?(e.linha+' '+e.material+' · '+e.tratamento):e.produto};
   const pr=prontaDe(p);
   if(pr){const cilAlto=(p.receita||[]).some(x=>Math.abs(Number(x.cil||0))>2);
     return {via:'LENTES PRONTAS',tipo:pr.tipo==='VISÃO SIMPLES'?'VISÃO SIMPLES':'MULTIFOCAL ACABADO',produto:pr.produto+(cilAlto?' (VERSÃO CIL. ACIMA 2.00)':'')};}
@@ -779,7 +785,7 @@ function ligarDetalhe(){
   if($('#bProd'))ligarPick('bProd',RASC.braslab_tipo,RASC.braslab_produto,async v=>{RASC.braslab_produto=v;sujo();desenharAcoes();
     // escolheu a lente: já vira regra para as próximas vendas com a mesma lente do PDV (Cadastros → Equivalências)
     RASC._regraMsg=(await salvarEquivDoPedido(true))?v:null;const y=scrollY;desenharDetalhe();scrollTo(0,y);});
-  {const e=$('#bProdSel');if(e&&RASC._regraMsg&&RASC._regraMsg===RASC.braslab_produto)e.textContent='ESCOLHIDA: '+RASC.braslab_produto+' · SALVA COMO REGRA: PRÓXIMAS VENDAS DE "'+RASC.lente_pdv+'" JÁ VÊM COM ESTA LENTE';}
+  {const e=$('#bProdSel');if(e&&RASC._regraMsg&&RASC._regraMsg===RASC.braslab_produto)e.textContent='SALVA COMO REGRA: PRÓXIMAS VENDAS DE "'+RASC.lente_pdv+'" JÁ VÊM COM ESTA LENTE';}
   [['#bValor','braslab_valor',num],['#obs','observacao',up]]
     .forEach(([s,k,f])=>{const e=$(s);if(e)e.onchange=()=>{RASC[k]=f(e.value);sujo();desenharAcoes();};});
   ['arm_mha','arm_mva','arm_ponte','arm_dma','arm_diametro'].forEach(k=>{const e=$('#'+k);if(e)e.onchange=()=>{RASC[k]=num(e.value);sujo();desenharAcoes();};});
