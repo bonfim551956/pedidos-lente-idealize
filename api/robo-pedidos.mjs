@@ -746,6 +746,11 @@ async function haytekPreencher(p, R) {
   await radio('frame.material', acetato ? 'Acetato' : 'Metal')
   { const r = page.getByLabel(acetato ? 'Acetato' : 'Metal', { exact: true }).first(); if (await r.count()) await r.check({ force: true }).catch(() => {}); anota('haytek material marcado: ' + await r.isChecked().catch(() => '?')) }
   await radio('treatment', d.tratamento)
+  { const nome = d.tratamento.replace(/\s*\+.*$/, ''); const r = page.getByLabel(new RegExp('^\\s*' + nome, 'i')).first()
+    if (await r.count()) await r.check({ force: true }).catch(() => {})
+    let ok = await r.isChecked().catch(() => false)
+    if (!ok) { await page.getByText(nome, { exact: true }).first().click().catch(() => {}); ok = await r.isChecked().catch(() => false) }
+    anota('haytek tratamento marcado: ' + nome + ' = ' + ok) }
   await radio('color.enabled', 'Não')
   await radio('corredor', 'Automático')
   // prints de cada parte do formulário (a página rola por dentro: leva cada título até a tela)
@@ -756,14 +761,22 @@ async function haytekPreencher(p, R) {
   const sm = page.getByText('Selecionar Modelo', { exact: false }).first()
   if (await sm.count()) {
     await sm.scrollIntoViewIfNeeded().catch(() => {}); await sm.click().catch(() => {}); await page.waitForTimeout(2000)
-    const mods = await page.evaluate(() => {
-      const dlg = [...document.querySelectorAll('[role=dialog], .modal, [class*="modal" i], [class*="drawer" i]')].find((e) => e.offsetParent) || document.body
-      return { texto: (dlg.innerText || '').replace(/\s+/g, ' ').slice(0, 600), imgs: [...dlg.querySelectorAll('img')].slice(0, 30).map((i) => (i.alt || i.src.split('/').pop()).slice(0, 40)),
-        botoes: [...dlg.querySelectorAll('button,[role=button],label')].filter((b) => b.offsetParent).slice(0, 30).map((b) => (b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 30)) }
-    }).catch((x) => ({ erro: x.message }))
-    anota('haytek modelos de armação: ' + JSON.stringify(mods).slice(0, 3000) + ' · regra pede o modelo ' + (d.modelo || '?'))
-    await foto('Haytek · 3 lista de modelos')
-    await page.keyboard.press('Escape').catch(() => {})
+    // a janela "Escolha o modelo aproximado" mostra os modelos #01, #02… em ordem: clica no da regra
+    const mods = await page.evaluate((n) => {
+      const tit = [...document.querySelectorAll('h1,h2,h3,h4,h5,p,div,span')].find((e) => e.childElementCount === 0 && /Escolha o modelo aproximado/i.test(e.textContent))
+      let box = tit; while (box && box.querySelectorAll('img').length < 6) box = box.parentElement
+      if (!box) return { ok: false, msg: 'janela de modelos não achada' }
+      const imgs = [...box.querySelectorAll('img')].filter((i) => i.offsetParent || true)
+      const lista = imgs.map((i) => (i.alt || i.src.split('/').pop() || '').slice(0, 40))
+      const porNome = imgs.find((i) => new RegExp('(^|[^0-9])0?' + n + '([^0-9]|$)').test((i.alt || '') + ' ' + (i.src.split('/').pop() || '')))
+      const alvo = porNome || imgs[n - 1]
+      if (!alvo) return { ok: false, msg: 'modelo ' + n + ' não existe', lista }
+      alvo.scrollIntoView({ block: 'center' }); (alvo.closest('button,[role=button],a,label,div[class]') || alvo).click()
+      return { ok: true, escolhido: (alvo.alt || alvo.src.split('/').pop()), por: porNome ? 'nome' : 'posição', total: imgs.length, lista }
+    }, Number(d.modelo || 0)).catch((x) => ({ ok: false, msg: x.message }))
+    anota('haytek modelo de armação: ' + JSON.stringify(mods).slice(0, 2000) + ' · regra pede o ' + (d.modelo || '?'))
+    await page.waitForTimeout(1500)
+    await foto('Haytek · 3 modelo escolhido')
   } else anota('haytek: botão Selecionar Modelo não encontrado')
   await verParte('Tratamento', '4 tratamento')
   await verParte('Resumo', '5 resumo e valor')
