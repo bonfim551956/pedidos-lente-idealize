@@ -193,6 +193,12 @@ dialog::backdrop{background:rgba(15,15,15,.5)}
       <div><button class="btn" type="button" id="rlNova">+ NOVA REGRA</button></div>
     </section>
     <section class="card">
+      <h2 style="font-size:20px">CILÍNDRICO ALTO · LENTE PRONTA COM OUTRO CÓDIGO</h2>
+      <p class="muted" style="margin:0">QUANDO O CILÍNDRICO DE UM OLHO PASSA DO LIMITE, A BRASLAB USA OUTRA LENTE (OUTRO CÓDIGO). A REGRA VALE POR OLHO: SÓ O OLHO ACIMA DO LIMITE VAI COM A LENTE DE CILÍNDRICO ALTO. SEM REGRA PARA A LENTE, O ROBÔ NÃO PEDE E AVISA.</p>
+      <div class="ovf"><table class="eq"><thead><tr><th>LENTE NORMAL (BRASLAB)</th><th style="width:170px">CILÍNDRICO ACIMA DE (±)</th><th>LENTE A PEDIR NESSE OLHO</th><th style="width:110px"></th></tr></thead><tbody id="caLinhas"></tbody></table></div>
+      <div><button class="btn" type="button" id="caNova">+ NOVA REGRA DE CILÍNDRICO</button></div>
+    </section>
+    <section class="card">
       <h2 style="font-size:20px">GRAU E ARMAÇÃO</h2>
       <div class="grid3" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
         <div class="fld"><label>VISÃO SIMPLES</label><div style="min-height:44px;display:flex;align-items:center">SE O GRAU CABE NA LENTE PRONTA → PEDE PRONTA</div></div>
@@ -742,9 +748,11 @@ function regraDe(p){
   if(['ENVIADO','ENTREGUE'].includes(p.status)&&p.braslab_produto)return {via:'',feito:true,tipo:p.braslab_tipo,produto:p.braslab_produto};
   const e=p.especial;if(e&&e.modo==='AJUSTADO')return {via:e.lab==='HAYTEK'?'HAYTEK':'BRASLAB',especial:true,tipo:e.tipo,produto:e.lab==='HAYTEK'?(e.linha+' '+e.material+' · '+e.tratamento):e.produto};
   const pr=prontaDe(p);
-  if(pr){const cilAlto=(p.receita||[]).some(x=>Math.abs(Number(x.cil||0))>2);
-    return {via:'LENTES PRONTAS',tipo:pr.tipo==='VISÃO SIMPLES'?'VISÃO SIMPLES':'MULTIFOCAL ACABADO',produto:pr.produto+(cilAlto?' (VERSÃO CIL. ACIMA 2.00)':'')};}
-  if(p.braslab_produto)return {via:['VISÃO SIMPLES','MULTIFOCAL ACABADO'].includes(p.braslab_tipo)?'LENTES PRONTAS':'LENTES + SERVIÇOS',tipo:p.braslab_tipo,produto:p.braslab_produto,manual:true};
+  const porOlho=base=>{const rx=(p.receita||[]).filter(x=>x.olho);const l=rx.map(x=>({o:x.olho,l:lenteDoOlho(base,x.cil)}));
+    if(!l.length||new Set(l.map(x=>x.l)).size===1&&l[0].l)return l.length?l[0].l:base;return l.map(x=>x.o+': '+(x.l||'SEM REGRA DE CILÍNDRICO ALTO PARA '+base)).join(' · ');};
+  if(pr)return {via:'LENTES PRONTAS',tipo:pr.tipo==='VISÃO SIMPLES'?'VISÃO SIMPLES':'MULTIFOCAL ACABADO',produto:pr.tipo==='VISÃO SIMPLES'?porOlho(pr.produto):pr.produto};
+  if(p.braslab_produto){const pront=['VISÃO SIMPLES','MULTIFOCAL ACABADO'].includes(p.braslab_tipo);
+    return {via:pront?'LENTES PRONTAS':'LENTES + SERVIÇOS',tipo:p.braslab_tipo,produto:p.braslab_tipo==='VISÃO SIMPLES'?porOlho(p.braslab_produto):p.braslab_produto,manual:true};}
   const a=lenteAttr(p),tipo=a.categoria==='multifocal'?'MULTIFOCAL':'VISÃO SIMPLES',idx=String(a.indice||''),trat=String(a.tratamento||'').toUpperCase();
   if(tipo!=='MULTIFOCAL')return null;
   // exceções: armação poli e grau alto (Cadastros → Grau e armação) ficam para escolha manual
@@ -900,6 +908,27 @@ function trocarImg(n,arq){
 const linhas=v=>String(v||'').split('\n').map(x=>x.trim().toUpperCase()).filter(Boolean);
 const TIPOS_OS=['VISÃO SIMPLES','MULTIFOCAL'];
 let RL=[];
+// regras de cilíndrico alto (robo_regras.cil_alto): [{base, acima, produto}]
+let CA=[];
+const fmtCil=v=>v==null||v===''?'':Number(v).toFixed(2).replace('.',',');
+function linhaCa(r,i){return `<tr data-i="${i}">
+  <td><input data-k="base" list="${dlId('VISÃO SIMPLES')}" value="${esc(r.base||'')}" aria-label="Lente normal"></td>
+  <td><input data-k="acima" inputmode="decimal" value="${esc(fmtCil(r.acima))}" placeholder="2,00" aria-label="Cilíndrico acima de"></td>
+  <td><input data-k="produto" list="${dlId('VISÃO SIMPLES')}" value="${esc(r.produto||'')}" aria-label="Lente a pedir"></td>
+  <td><button type="button" class="btn min" data-carm="${i}">REMOVER</button></td></tr>`;}
+function lerCa(){return [...document.querySelectorAll('#caLinhas tr[data-i]')].map(tr=>{const g=k=>(tr.querySelector(`[data-k="${k}"]`)||{}).value||'';
+  const a=Number(String(g('acima')).replace(',','.'));return {base:up(g('base')),acima:Number.isFinite(a)&&a>0?a:null,produto:up(g('produto'))};}).filter(r=>r.base||r.produto);}
+function desenharCa(){
+  catalogo('VISÃO SIMPLES');
+  $('#caLinhas').innerHTML=CA.map(linhaCa).join('')+`<tr><td colspan="4"><button type="button" class="btn pri" id="caSalvar">SALVAR REGRAS DE CILÍNDRICO</button></td></tr>`;
+  document.querySelectorAll('#caLinhas [data-carm]').forEach(b=>b.onclick=()=>{CA=lerCa();CA.splice(Number(b.dataset.carm),1);desenharCa();});
+  $('#caSalvar').onclick=()=>{const l=lerCa();if(l.some(r=>!r.base||!r.produto||!r.acima)){toast('PREENCHA LENTE NORMAL, LIMITE E LENTE A PEDIR EM TODAS AS LINHAS.');return;}gravarRegra('cil_alto',l,'REGRAS DE CILÍNDRICO SALVAS');};
+}
+// lente de cada olho na pronta: acima do limite usa a lente de cilíndrico alto (maior limite que o cilíndrico passa)
+function lenteDoOlho(base,cil){const c=Math.abs(Number(cil||0));let b=String(base||'').toUpperCase();
+  {const inv=(REGRAS.cil_alto||[]).find(x=>String(x.produto).toUpperCase()===b);if(inv){b=String(inv.base).toUpperCase();base=inv.base;}}   // escolheram a de cilíndrico alto: volta para a normal e decide por olho
+  const r=(REGRAS.cil_alto||[]).filter(x=>String(x.base).toUpperCase()===b&&c>Number(x.acima)).sort((x,y)=>Number(y.acima)-Number(x.acima))[0];
+  return r?r.produto:(c>2?null:base);}
 function linhaRl(r,i){return `<tr data-i="${i}">
   <td><select data-k="tipo" aria-label="Tipo na OS">${TIPOS_OS.map(t=>`<option ${r.tipo===t?'selected':''}>${t}</option>`).join('')}</select></td>
   <td><input data-k="indice" value="${esc(r.indice||'')}" aria-label="Índice"></td>
@@ -966,7 +995,7 @@ async function carregarRegras(){
   try{const l=await api('robo_regras?select=chave,valor,atualizado_por,updated_at');const R={};(l||[]).forEach(x=>R[x.chave]=x);
     $('#rMulti').value=(R.multifocal_prioridade?.valor||[]).join('\n');$('#rAR').value=R.servico_antirreflexo?.valor||'';
     $('#rARid').value=(R.antirreflexo_identifica?.valor||[]).join('\n');
-    RL=(R.regras_lente?.valor||[]);desenharRl();
+    RL=(R.regras_lente?.valor||[]);desenharRl();CA=(R.cil_alto?.valor||[]);desenharCa();
     const G=R.grau_armacao?.valor||{};$('#gEsf').value=G.esf_acima??'';$('#gCil').value=G.cil_acima??'';$('#gIdx').value=G.indice_grau_alto??'';
     $('#gZilo').value=G.zilo_esf_167??'';$('#gMultiZilo').value=G.multifocal_zilo_indice??'';$('#gMultiMetal').value=G.multifocal_metal_indice??'';$('#gPoli').value=(G.armacao_poli||[]).join('\n');
     const u=R.multifocal_prioridade;$('#rInfo').textContent=u?'ÚLTIMA ALTERAÇÃO: '+(u.atualizado_por||'')+' · '+new Date(u.updated_at).toLocaleString('pt-BR'):'';
@@ -1003,6 +1032,7 @@ async function carregarEq(){
   desenharImgs();carregarRegras();carregarPerfis();
   $('#rSalvar').onclick=salvarRegras;
   $('#rlNova').onclick=()=>{RL=lerRl();RL.push({tipo:'VISÃO SIMPLES'});desenharRl();};
+  $('#caNova').onclick=()=>{CA=lerCa();CA.push({base:'',acima:2,produto:''});desenharCa();};
   $('#gSalvar').onclick=()=>gravarRegra('grau_armacao',{esf_acima:num($('#gEsf').value),cil_acima:num($('#gCil').value),indice_grau_alto:up($('#gIdx').value),zilo_esf_167:num($('#gZilo').value),multifocal_zilo_indice:up($('#gMultiZilo').value),multifocal_metal_indice:up($('#gMultiMetal').value),armacao_poli:linhas($('#gPoli').value)},'GRAU E ARMAÇÃO SALVOS');['#rMulti','#rAR','#rARid'].forEach(id=>$(id).disabled=!APROVA.includes(U.r));
   try{EQ=await api('lente_equivalencia?order=lente_pdv.asc');}catch(e){EQ=[];}
   const tem=new Set(EQ.map(e=>e.lente_pdv));
