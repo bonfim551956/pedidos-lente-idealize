@@ -54,6 +54,7 @@ const PERIGO = /(enviar|gravar|salvar|finaliz|confirmar|incluirpedido|novopedido
 let modoEnvio = false
 let liberaCarrinho = false
 let pusNoCarrinho = false
+let haytekCarrinho = false   // teste do carrinho da Haytek: libera só mexer no carrinho (pôr/tirar, frete, pagamento), nunca fechar pedido
 let soLeitura = false     // mapa da Haytek: nada além de GET (e o login) sai do navegador
 let lentePedida = null   // tipo e lente que o robô realmente pediu (gravados no pedido para a tela mostrar)
 
@@ -73,7 +74,11 @@ async function abrir() {
         // Haytek usa GraphQL: deixa passar consultas (query) e só as mutações de login/empresa; qualquer outra mutação é barrada
         const corpo = String(req.postData() || '')
         const muts = [...corpo.matchAll(/mutation\s*([A-Za-z0-9_]*)[^{]*\{\s*([A-Za-z0-9_]+)/g)].map((x) => (x[1] || '') + ':' + x[2])
-        const okGql = /graphql/i.test(caminho) && (!muts.length || muts.every((x) => /login|logon|auth|token|refresh|session|company|empresa|switch|select|seleciona/i.test(x)))
+        const FECHA = /order|pedido|finaliz|checkout|place|confirm|submit|purchase|compra|empenh/i
+        const CARR = /cart|carrinho|frete|shipping|deliver|entrega|payment|pagamento|address|endereco|coupon|cupom|remove|item/i
+        const okMut = (x) => /login|logon|auth|token|refresh|session|company|empresa|switch|select|seleciona/i.test(x) || (haytekCarrinho && CARR.test(x) && !FECHA.test(x))
+        const okGql = /graphql/i.test(caminho) && (!muts.length || muts.every(okMut))
+        if (!/graphql/i.test(caminho) && haytekCarrinho && /cart|carrinho/i.test(caminho) && !FECHA.test(caminho)) { rede.push(`${m} ${caminho} (carrinho)`); return route.continue() }
         if (okGql) { rede.push(`${m} ${caminho} ${muts.join(',') || 'query'} ${(corpo.match(/"operationName"\s*:\s*"([^"]+)"/) || [])[1] || ''}`); return route.continue() }
         const lixo = /collect|decide|cartographer|observability|metrics|\/mas$/i.test(caminho)   // estatísticas do site: pode barrar
         if (!lixo) bloqueadas.push(`${m} ${caminho} ${muts.join(',')}`)
@@ -789,6 +794,61 @@ async function haytekPreencher(p, R) {
   return { situacao: 'SIMULADO', decisao: d }
 }
 
+// teste do carrinho (Diego liberou em 24/12/2026): põe no carrinho, abre a finalização, escolhe frete/pagamento,
+// tira prints e PARA antes de confirmar; depois tira o item do carrinho. Fechar pedido continua barrado no navegador.
+async function haytekCarrinhoTeste(p, R) {
+  const H = R.haytek || {}
+  haytekCarrinho = true
+  try {
+    const add = page.getByRole('button', { name: /Adicionar ao Carrinho/i }).first()
+    await add.click({ timeout: 10000 })
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(3000)
+    const aviso = await page.evaluate(() => { const d = document.querySelector('.ReactModal__Content, [role=dialog], [role=alert], .Toastify__toast'); return d ? d.innerText.replace(/\s+/g, ' ').slice(0, 400) : '' }).catch(() => '')
+    anota('haytek carrinho: cliquei Adicionar · aviso: ' + aviso)
+    await foto('Haytek · 6 depois de adicionar')
+    // vai para o carrinho (ícone do topo ou botão do aviso)
+    const irCarr = page.getByRole('button', { name: /carrinho|finalizar|ir para/i }).filter({ hasNotText: /Adicionar/i }).first()
+    if (await irCarr.count() && await irCarr.isVisible().catch(() => false)) await irCarr.click().catch(() => {})
+    else await page.goto(`${HAYTEK}/admin/carrinho`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(3000)
+    if (!/carrinho|cart|checkout/i.test(page.url())) {   // ícone do carrinho no topo
+      await page.locator('header button, [class*="cart" i], a[href*="carrinho"]').last().click().catch(() => {}); await page.waitForTimeout(3000)
+    }
+    const c1 = await haytekRetrato('carrinho')
+    // frete e pagamento pela regra (Entrega Haytek · 30 dias faturado): marca o que achar com esse nome
+    for (const [rot, val] of [['frete', H.frete || 'Entrega Haytek'], ['pagamento', H.pagamento || '30 DIAS FATURADO']]) {
+      const r = await page.evaluate((v) => {
+        const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
+        const el = [...document.querySelectorAll('label,button,[role=radio],[role=option],li,div')].filter((e) => e.offsetParent && n(e.innerText).startsWith(n(v)) && (e.innerText || '').length < 120)
+        const alvo = el[el.length - 1]; if (!alvo) return 'não achei'
+        const inp = alvo.querySelector('input[type=radio],input[type=checkbox]') || alvo.closest('label')?.querySelector('input'); (inp || alvo).click()
+        return 'marquei "' + alvo.innerText.replace(/\s+/g, ' ').slice(0, 60) + '"' + (inp ? ' · ' + inp.checked : '')
+      }, val).catch((x) => 'erro ' + x.message)
+      anota(`haytek ${rot} (${val}): ${r}`); await page.waitForTimeout(1500)
+    }
+    await foto('Haytek · 7 carrinho com frete e pagamento')
+    const fim = await page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.offsetParent).map((b) => (b.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(-15)).catch(() => [])
+    anota('haytek carrinho: botões no fim (NÃO cliquei em finalizar): ' + JSON.stringify(fim))
+    const total = await page.evaluate(() => (document.body.innerText.match(/Total[^\n]{0,40}/gi) || []).slice(-3).join(' | ')).catch(() => '')
+    anota('haytek carrinho total: ' + total)
+  } finally {
+    // tira do carrinho o que o teste pôs (botão remover/lixeira) e confere
+    let tirou = 'nada'
+    for (let i = 0; i < 4; i++) {
+      const rem = page.locator('button[aria-label*="emov" i], button[title*="emov" i], button:has-text("Remover"), button:has-text("Excluir"), [class*="trash" i], [class*="remove" i]').first()
+      if (!(await rem.count())) break
+      await rem.click().catch(() => {}); await page.waitForTimeout(1500)
+      const sim = page.getByRole('button', { name: /^(sim|confirmar|remover|excluir|ok)$/i }).first()
+      if (await sim.count() && await sim.isVisible().catch(() => false)) await sim.click().catch(() => {})
+      await page.waitForTimeout(2000); tirou = 'removi ' + (i + 1)
+    }
+    const vazio = await page.evaluate(() => /carrinho (está )?vazio|nenhum item|sem itens/i.test(document.body.innerText)).catch(() => false)
+    anota(`haytek carrinho depois do teste: ${tirou} · vazio=${vazio}`)
+    await foto('Haytek · 8 carrinho depois de limpar')
+    haytekCarrinho = false
+  }
+}
+
 // só leitura: acha na tela tudo que fala de clip-on (campo, rótulo, opções) para mapear a regra
 async function mapearClipon(onde) {
   const r = await page.evaluate(() => {
@@ -1330,9 +1390,11 @@ async function principal(token) {
         const ped = (await adm(`pedidos_lente?select=*&os=eq.${encodeURIComponent(th.os)}&order=oculos.asc&limit=1`))[0]
         if (!ped) throw new Error('OS não encontrada')
         ped.oc = String(ped.os)
-        out = { os: th.os, ...(await haytekPreencher(ped, R)), bloqueadas: [...new Set(bloqueadas)], rede: [...new Set(rede)].slice(0, 60) }
+        const pr = await haytekPreencher(ped, R)
+        if (th.carrinho) await haytekCarrinhoTeste(ped, R)
+        out = { os: th.os, ...pr, bloqueadas: [...new Set(bloqueadas)], rede: [...new Set(rede)].slice(0, 60) }
       } else out = await haytekMapa(th, R)
-    } catch (e) { await foto('Haytek · erro'); out = { erro: String(e.message).slice(0, 300), bloqueadas: [...new Set(bloqueadas)], rede: [...new Set(rede)].slice(0, 60) } } finally { soLeitura = false }
+    } catch (e) { await foto('Haytek · erro'); out = { erro: String(e.message).slice(0, 300), bloqueadas: [...new Set(bloqueadas)], rede: [...new Set(rede)].slice(0, 60) } } finally { soLeitura = false; haytekCarrinho = false }
     await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify([{ chave: 'teste_haytek_resultado', valor: { em: new Date().toISOString(), ...out, passos: [...passos], prints } }]) })
     return { status: 200, corpo: { teste_haytek: 'feito' } }
