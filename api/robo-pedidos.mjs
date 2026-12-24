@@ -318,46 +318,85 @@ async function fazerProntaTeste(p, R, regra) {
   else anota('campo de busca não encontrado na tela de prontas')
   const nomes = await page.evaluate(() => [...document.querySelectorAll('a,button,div,span,h5,h6,p')].filter((e) => e.offsetParent && e.childElementCount === 0 && /C\.?O\.?|MULTI/i.test(e.textContent || '')).map((e) => e.textContent.replace(/\s+/g, ' ').trim()).filter((t) => t.length > 3 && t.length < 90)).catch(() => [])
   anota('produtos na tela: ' + [...new Set(nomes)].join(' | '))
-  let produto = norm(regra.produto)
-  if (cilMax > 2) {
-    const v = varianteCil(regra.produto, nomes, cilMax)
-    if (!v) throw new Error(`Cilíndrico ${grau(-cilMax)} pede a versão "ACIMA DE 2.00" de ${regra.produto}, mas ela não apareceu na Braslab.`)
-    produto = v; anota(`cilíndrico acima de -2,00 → usa ${v}`)
+  // lente de cada olho: a versão "CIL ACIMA DE 2.00" só no olho com cilíndrico acima de 2,00 (o outro olho usa a normal)
+  // regras em Cadastros → Cilíndrico alto (robo_regras.cil_alto): [{ base, acima, produto }]
+  const regrasCil = Array.isArray(R.cil_alto) ? R.cil_alto : []
+  let base = norm(regra.produto)
+  const inv = regrasCil.find((x) => norm(x.produto) === base)
+  if (inv) { base = norm(inv.base); anota(`escolhida a lente de cilíndrico alto; olho a olho a partir da normal ${base}`) }
+  const produtoDoOlho = (g) => {
+    if (multifocal) return base
+    const c = Math.abs(g.cil)
+    const r = regrasCil.filter((x) => norm(x.base) === base && c > Number(x.acima)).sort((a, b) => Number(b.acima) - Number(a.acima))[0]
+    if (r) return norm(r.produto)
+    if (c <= 2) return base
+    const v = varianteCil(base, nomes, c)
+    if (!v) throw new Error(`Cilíndrico ${grau(g.cil)} (${g.olho}): falta a regra de cilíndrico alto para ${base} em Cadastros → Cilíndrico alto. Nada foi pedido.`)
+    anota(`${g.olho}: sem regra cadastrada para ${base}; usou pelo nome ${v}`)
+    return v
   }
-  lentePedida = { braslab_tipo: multifocal ? 'MULTIFOCAL ACABADO' : 'VISÃO SIMPLES', braslab_produto: produto }
-  const abriu = await page.evaluate((alvo) => {
-    const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
-    const el = [...document.querySelectorAll('a,button,div,h5,h6,span,p')].filter((e) => e.offsetParent && n(e.textContent) === alvo)[0]
-    if (!el) return 'não achei "' + alvo + '"'
-    const c = el.closest('a,button,[onclick],.card') || el; c.click(); return 'ok'
-  }, produto).catch((x) => 'erro ' + x.message)
-  anota(`abrir ${produto}: ${abriu}`)
-  if (abriu !== 'ok') throw new Error(`Produto ${produto} não encontrado nas Lentes prontas.`)
-  await page.waitForTimeout(4000); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
-  anota('tela do produto: ' + new URL(page.url()).pathname)
+  graus.forEach((g) => { g.produto = produtoDoOlho(g); if (g.produto !== base) anota(`${g.olho}: cilíndrico ${grau(g.cil)} acima de -2,00 → usa ${g.produto}`) })
+  lentePedida = { braslab_tipo: multifocal ? 'MULTIFOCAL ACABADO' : 'VISÃO SIMPLES', braslab_produto: [...new Set(graus.map((g) => g.produto))].join(' + ') }
+  let aberto = null
+  const abrirProduto = async (produto) => {
+    if (aberto === produto) return
+    if (aberto) {   // outro produto já aberto: volta para Lentes prontas e busca de novo
+      await abrirProntas(); await prepararProntas(multifocal ? 'MULTIFOCAL ACABADO' : 'VISÃO SIMPLES', false)
+      const b2 = page.locator('#consultaItem, input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
+      if (await b2.count()) { await b2.fill(termo).catch(() => {}); await b2.press('Enter').catch(() => {}); await page.waitForTimeout(4000) }
+    }
+    const clicar = () => page.evaluate((alvo) => {
+      const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
+      const el = [...document.querySelectorAll('a,button,div,h5,h6,span,p')].filter((e) => e.offsetParent && n(e.textContent) === alvo)[0]
+      if (!el) return 'não achei "' + alvo + '"'
+      const c = el.closest('a,button,[onclick],.card') || el; c.click(); return 'ok'
+    }, produto).catch((x) => 'erro ' + x.message)
+    let abriu = await clicar()
+    if (abriu !== 'ok') {   // não estava na lista da busca: busca pelo nome da própria lente
+      const b3 = page.locator('#consultaItem, input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
+      if (await b3.count()) { await b3.fill(produto).catch(() => {}); await b3.press('Enter').catch(() => {}); await page.waitForTimeout(4000) }
+      abriu = await clicar()
+    }
+    anota(`abrir ${produto}: ${abriu}`)
+    if (abriu !== 'ok') throw new Error(`Produto ${produto} não encontrado nas Lentes prontas.`)
+    await page.waitForTimeout(4000); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
+    anota('tela do produto: ' + new URL(page.url()).pathname)
+    aberto = produto
+  }
+  await abrirProduto(graus[0].produto)
   // um par: mesmo grau nos dois olhos = 1 linha com 1,00 PR; graus diferentes = 0,50 PR em cada
-  const iguais = graus[0].esf === graus[1].esf && graus[0].cil === graus[1].cil && graus[0].ad === graus[1].ad
+  const iguais = graus[0].esf === graus[1].esf && graus[0].cil === graus[1].cil && graus[0].ad === graus[1].ad && graus[0].produto === graus[1].produto
   // multifocal acabado: precisa do campo de adição na tela; sem ele não põe nada no carrinho
-  let campoAd = null
+  let campoAd = null, campoEsfMf = null
   if (multifocal) {
     campoAd = await page.evaluate(() => { const l = [...document.querySelectorAll('label,p,span,div')].find((x) => x.childElementCount === 0 && /^\s*adi[cç][aã]o\s*$/i.test(x.textContent)); const box = l && (l.closest('div')?.parentElement || l.parentElement); const i = (l && l.htmlFor && document.getElementById(l.htmlFor)) || (box && box.querySelector('input,select')); return i && i.id ? '#' + i.id : null }).catch(() => null)
     const inv = await inventario()
     anota('tela do multifocal acabado: campo adição=' + campoAd + ' · campos ' + JSON.stringify(inv.filter((x) => /Pedido/i.test(x.id || '')).slice(0, 10)))
     await foto('P2 Multifocal acabado')
     if (!campoAd) throw new Error('Tela do multifocal acabado sem campo de adição reconhecido — o robô não pediu. Mostre ao Claude para mapear.')
+    campoEsfMf = await page.evaluate(() => {
+      if (document.getElementById('PedidoAtacado_Esferico')) return '#PedidoAtacado_Esferico'
+      const l = [...document.querySelectorAll('label,p,span,div,strong')].find((x) => x.childElementCount === 0 && /^\s*(esf[eé]rico|longe|grau( de)? longe|l\/g|esf\.?)\s*$/i.test(x.textContent))
+      const box = l && (l.closest('div')?.parentElement || l.parentElement)
+      const i = (l && l.htmlFor && document.getElementById(l.htmlFor)) || (box && box.querySelector('input,select'))
+      return i && i.id ? '#' + i.id : null
+    }).catch(() => null)
+    anota('multifocal acabado: campo do grau de longe=' + campoEsfMf + ' · todos os campos ' + JSON.stringify(inv.filter((x) => x.id && x.vis !== false).map((x) => x.id).slice(0, 40)))
+    if (!campoEsfMf) throw new Error('Tela do multifocal acabado sem campo de esférico/longe reconhecido — o robô não pediu nada. Mostre ao Claude para mapear.')
   }
-  const lotes = iguais ? [{ olhos: 'OD+OE', g: graus[0], qtd: 1 }] : graus.map((g) => ({ olhos: g.olho, g, qtd: 0.5 }))
+  const lotes = iguais ? [{ olhos: 'OD+OE', g: graus[0], qtd: 1, produto: graus[0].produto }] : graus.map((g) => ({ olhos: g.olho, g, qtd: 0.5, produto: g.produto }))
   let k = 0
   for (const l of lotes) {
     k++
-    await preencher('#PedidoAtacado_Esferico', grau(l.g.esf), 'esférico')
+    if (l.produto && l.produto !== aberto) await abrirProduto(l.produto)
+    await preencher(campoEsfMf || '#PedidoAtacado_Esferico', grau(l.g.esf), 'esférico')
     await preencher('#PedidoAtacado_Cilindrico', l.g.cil ? grau(l.g.cil) : '', 'cilíndrico')
     if (!l.g.cil) await page.locator('#PedidoAtacado_Cilindrico').fill('').catch(() => {})
     if (campoAd) await preencher(campoAd, grau(l.g.ad), 'adição')
     const pesq = page.getByText(/PESQUISAR PRODUTOS/i).first()
     await pesq.click().catch(() => {}); await page.waitForTimeout(5000)
     // bloco "Resultado da Pesquisa": acha o container, mostra o html e marca o item
-    const r = await page.evaluate((qtd) => {
+    const r = await page.evaluate(({ qtd, olhos, esf, ad }) => {
       const vis = (e) => e.offsetParent !== null
       const tit = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6,div,span,p,label,strong')].filter(vis).find((e) => e.childElementCount === 0 && /Resultado da Pesquisa/i.test(e.textContent))
       if (!tit) return { ok: false, msg: 'título Resultado da Pesquisa não achado' }
@@ -367,14 +406,33 @@ async function fazerProntaTeste(p, R, regra) {
       const html = limpo(box.outerHTML).slice(0, 4000)
       const cks = [...box.querySelectorAll('input[type=checkbox]')].filter((c) => !/todos/i.test((c.closest('label,div,th,td')?.innerText || '') + c.id + c.name))
       const itens = cks.map((c) => { const q0 = document.getElementById(c.id.replace(/_checkbox$/, '')); return { c, lin: null, txt: q0 ? q0.name.split('|').pop() : c.name } })
-      if (itens.length !== 1) return { ok: false, msg: `resultado com ${itens.length} itens: ` + itens.map((x) => x.txt).join(' | '), html }
-      const it = itens[0]
-      if (!it.c.checked) it.c.click()
-      const q = document.getElementById(it.c.id.replace(/_checkbox$/, '')) || [...(it.lin || box).querySelectorAll('input')].find((x) => x.type !== 'checkbox' && x.type !== 'hidden' && vis(x))
-      const v = qtd.toFixed(2).replace('.', ',')
-      if (q) { q.focus(); q.value = v; ['input', 'change', 'keyup', 'blur'].forEach((ev) => q.dispatchEvent(new Event(ev, { bubbles: true }))) }
-      return { ok: true, desc: it.txt, marcado: it.c.checked, qtdCampo: q ? (q.id || q.name || 'sem id') + '=' + q.value : 'sem campo de qtde', html }
-    }, l.qtd).catch((x) => ({ ok: false, msg: 'erro ' + x.message }))
+      // multifocal acabado: um item por olho ("... O/D" e "... O/E", 0,50 PR cada); confere longe e adição do item
+      const olhoDe = (t) => (/O\/D\s*$/i.test(t) ? 'OD' : /O\/E\s*$/i.test(t) ? 'OE' : null)
+      const porOlho = itens.length && itens.every((x) => olhoDe(x.txt))
+      let escolha, qtdItem = qtd
+      if (porOlho) {
+        const quero = olhos === 'OD+OE' ? ['OD', 'OE'] : [olhos]
+        escolha = itens.filter((x) => quero.includes(olhoDe(x.txt)))
+        if (escolha.length !== quero.length) return { ok: false, msg: `resultado sem o item de ${quero.join(' e ')}: ` + itens.map((x) => x.txt).join(' | '), html }
+        qtdItem = 0.5
+        const num = (m) => (m ? Number(m[1].replace(',', '.')) : null)
+        for (const x of escolha) {
+          const lg = num(x.txt.match(/L\/G\s*([+-]?\d+,\d+)/i)), a = num(x.txt.match(/\bA\s*([+-]?\d+,\d+)/))
+          if (lg == null || Math.abs(lg - esf) > 0.001 || (ad != null && a != null && Math.abs(a - ad) > 0.001)) return { ok: false, msg: `item com grau diferente do pedido (longe ${esf}, adição ${ad}): ${x.txt}`, html }
+        }
+      } else {
+        if (itens.length !== 1) return { ok: false, msg: `resultado com ${itens.length} itens: ` + itens.map((x) => x.txt).join(' | '), html }
+        escolha = [itens[0]]
+      }
+      const v = qtdItem.toFixed(2).replace('.', ',')
+      const feitos = escolha.map((it) => {
+        if (!it.c.checked) it.c.click()
+        const q = document.getElementById(it.c.id.replace(/_checkbox$/, '')) || [...(it.lin || box).querySelectorAll('input')].find((x) => x.type !== 'checkbox' && x.type !== 'hidden' && vis(x))
+        if (q) { q.focus(); q.value = v; ['input', 'change', 'keyup', 'blur'].forEach((ev) => q.dispatchEvent(new Event(ev, { bubbles: true }))) }
+        return { desc: it.txt, marcado: it.c.checked, qtdCampo: q ? (q.id || q.name || 'sem id') + '=' + q.value : 'sem campo de qtde' }
+      })
+      return { ok: true, desc: feitos.map((f) => f.desc).join(' + '), itens: feitos, html }
+    }, { qtd: l.qtd, olhos: l.olhos, esf: l.g.esf, ad: l.g.ad ?? null }).catch((x) => ({ ok: false, msg: 'erro ' + x.message }))
     anota(`${l.olhos}: resultado (html) ${r.html || ''}`); delete r.html
     anota(`${l.olhos}: linha ${JSON.stringify(r)}`)
     await foto(`P${2 + k} Resultado ${l.olhos}`)
@@ -446,6 +504,17 @@ async function consultarPorOC(oc) {
 }
 
 // clica em ENVIAR PEDIDO, confirma os avisos do portal e devolve o texto que apareceu
+// mensagens de validação que o portal mostra fora da janela (toast, campo em vermelho, texto de erro)
+async function lerAvisosDaTela() {
+  return page.evaluate(() => {
+    const vis = (e) => e.offsetParent !== null
+    const t = [...document.querySelectorAll('.toast, .toast-message, #toast-container, .alert, .alert-danger, .invalid-feedback, .help-block, .error, .erro, [class*="erro"], [class*="Erro"], .has-error label, .swal2-html-container, .modal.show .modal-body')]
+      .filter(vis).map((e) => (e.innerText || '').replace(/\s+/g, ' ').trim()).filter((x) => x && x.length < 300)
+    const vazios = [...document.querySelectorAll('input[required], select[required]')].filter((e) => vis(e) && !e.value).map((e) => e.id || e.name)
+    return [...new Set(t)].slice(0, 8).join(' | ') + (vazios.length ? ' | obrigatórios vazios: ' + vazios.slice(0, 10).join(', ') : '')
+  }).catch(() => '')
+}
+
 async function enviarPedido() {
   const ciente = page.locator('#obsCiente')
   if (await ciente.count()) await ciente.check({ force: true, timeout: 3000 }).catch(() => {})
@@ -680,7 +749,15 @@ async function fazer(p, R) {
   const daConsulta = await consultarPorOC(p.oc)
   const numero = daConsulta || doTexto
   const relatorio = { passos: [...passos], rede: [...rede], textoEnvio: texto.slice(0, 1500) }
-  if (!numero) throw Object.assign(new Error('Cliquei em ENVIAR PEDIDO mas não achei o número. CONFIRA NO PORTAL antes de colocar na fila de novo.'), { relatorio })
+  if (!numero) {
+    const avisos = await lerAvisosDaTela()
+    if (avisos) anota('mensagens na tela depois de enviar: ' + avisos)
+    relatorio.passos = [...passos]
+    const semEnvio = !rede.some((r) => /formaspagtos|modalcomprovantes|consultaDetalhada/i.test(r))
+    throw Object.assign(new Error(semEnvio
+      ? 'A Braslab não aceitou o pedido (o envio não saiu do portal)' + (avisos ? ': ' + avisos.slice(0, 200) : '. Veja os prints de Armação/Receita.') + ' Nada foi pedido.'
+      : 'Cliquei em ENVIAR PEDIDO mas não achei o número. CONFIRA NO PORTAL antes de colocar na fila de novo.'), { relatorio })
+  }
   return { situacao: 'ENVIADO', pedido: numero, relatorio }
 }
 
