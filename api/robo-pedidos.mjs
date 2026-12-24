@@ -973,7 +973,12 @@ async function haytekEnviar(p, R) {
   const resumo = await page.evaluate(() => { const r = [...document.querySelectorAll('div,section,aside')].find((e) => /^\s*Resumo/.test(e.innerText || '') && (e.innerText || '').length < 500); return r ? r.innerText.replace(/\s+/g, ' ') : '' }).catch(() => '')
   anota('haytek resumo do fechamento: ' + resumo)
   await foto('Haytek · 8 frete e pagamento (antes de finalizar)')
-  if (!modoEnvio) { await haytekLimparCarrinho().catch(() => {}); return { situacao: 'SIMULADO', relatorio: { passos: [...passos], decisao: d, frete: fr } } }
+  // Haytek só fecha de verdade com robo_regras.haytek.modo = 'ENVIAR' (Diego, 24/12: primeiro fazemos o simulado até o final)
+  if (!modoEnvio || String(H.modo || 'TESTE').toUpperCase() !== 'ENVIAR') {
+    anota('haytek: MODO TESTE — parei antes de "Finalizar pedido" (nada foi pedido) e vou limpar o carrinho')
+    await haytekLimparCarrinho().catch(() => {})
+    return { situacao: 'SIMULADO', relatorio: { passos: [...passos], decisao: d, frete: fr, aviso: 'SIMULADO NA HAYTEK até o fim (sem finalizar). Aprovado o simulado, o Diego libera o envio real.' } }
+  }
   // 6) FINALIZAR — guarda as respostas da Haytek para achar o número
   const respostas = []
   const ouvir = async (res) => { try { if (/graphql/i.test(res.url()) && res.request().method() === 'POST') { const b = await res.text(); if (/order|pedido|numero|number|protocol/i.test(b)) respostas.push(b.slice(0, 1500)) } } catch {} }
