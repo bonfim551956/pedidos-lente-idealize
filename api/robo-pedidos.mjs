@@ -69,7 +69,16 @@ async function abrir() {
     let caminho = ''; try { caminho = new URL(req.url()).pathname } catch {}
     if (m !== 'GET') {
       rede.push(`${m} ${caminho}`)
-      if (soLeitura && !/login|auth|signin|entrar|session|token/i.test(caminho)) { bloqueadas.push(`${m} ${caminho}`); return route.abort() }
+      if (soLeitura && !/login|auth|signin|entrar|session|token/i.test(caminho)) {
+        // Haytek usa GraphQL: deixa passar consultas (query) e só as mutações de login/empresa; qualquer outra mutação é barrada
+        const corpo = String(req.postData() || '')
+        const muts = [...corpo.matchAll(/mutation\s*([A-Za-z0-9_]*)[^{]*\{\s*([A-Za-z0-9_]+)/g)].map((x) => (x[1] || '') + ':' + x[2])
+        const okGql = /graphql/i.test(caminho) && (!muts.length || muts.every((x) => /login|logon|auth|token|refresh|session|company|empresa|switch|select|seleciona/i.test(x)))
+        if (okGql) { rede.push(`${m} ${caminho} ${muts.join(',') || 'query'} ${(corpo.match(/"operationName"\s*:\s*"([^"]+)"/) || [])[1] || ''}`); return route.continue() }
+        const lixo = /collect|decide|cartographer|observability|metrics|\/mas$/i.test(caminho)   // estatísticas do site: pode barrar
+        if (!lixo) bloqueadas.push(`${m} ${caminho} ${muts.join(',')}`)
+        return route.abort()
+      }
       // no modo TESTE nada que pareça gravar pedido sai do navegador
       if (!modoEnvio && PERIGO.test(caminho) && !/auth|login/i.test(caminho)) {
         // teste das prontas: deixa mexer no carrinho (pôr e tirar), mas nunca finalizar pedido
@@ -634,7 +643,7 @@ async function haytekMapa(th, R) {
     await haytekRetrato(h)
   }
   soLeitura = false
-  return { ok: true, bloqueadas: [...new Set(bloqueadas)].slice(0, 20), rede: [...new Set(rede)].slice(0, 40) }
+  return { ok: true, bloqueadas: [...new Set(bloqueadas)].slice(0, 20), rede: [...new Set(rede)].slice(0, 60) }
 }
 
 // só leitura: acha na tela tudo que fala de clip-on (campo, rótulo, opções) para mapear a regra
@@ -1172,7 +1181,7 @@ async function principal(token) {
     await adm('robo_regras?chave=eq.teste_haytek', { method: 'PATCH', body: JSON.stringify({ valor: {} }) })
     await abrir()
     let out
-    try { out = await haytekMapa(th, R) } catch (e) { await foto('Haytek · erro'); out = { erro: String(e.message).slice(0, 300), bloqueadas: [...new Set(bloqueadas)] } } finally { soLeitura = false }
+    try { out = await haytekMapa(th, R) } catch (e) { await foto('Haytek · erro'); out = { erro: String(e.message).slice(0, 300), bloqueadas: [...new Set(bloqueadas)], rede: [...new Set(rede)].slice(0, 60) } } finally { soLeitura = false }
     await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify([{ chave: 'teste_haytek_resultado', valor: { em: new Date().toISOString(), ...out, passos: [...passos], prints } }]) })
     return { status: 200, corpo: { teste_haytek: 'feito' } }
