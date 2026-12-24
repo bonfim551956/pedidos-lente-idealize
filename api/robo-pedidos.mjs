@@ -832,21 +832,37 @@ async function haytekCarrinhoTeste(p, R) {
     const total = await page.evaluate(() => (document.body.innerText.match(/Total[^\n]{0,40}/gi) || []).slice(-3).join(' | ')).catch(() => '')
     anota('haytek carrinho total: ' + total)
   } finally {
-    // tira do carrinho o que o teste pôs (botão remover/lixeira) e confere
-    let tirou = 'nada'
-    for (let i = 0; i < 4; i++) {
-      const rem = page.locator('button[aria-label*="emov" i], button[title*="emov" i], button:has-text("Remover"), button:has-text("Excluir"), [class*="trash" i], [class*="remove" i]').first()
-      if (!(await rem.count())) break
-      await rem.click().catch(() => {}); await page.waitForTimeout(1500)
-      const sim = page.getByRole('button', { name: /^(sim|confirmar|remover|excluir|ok)$/i }).first()
-      if (await sim.count() && await sim.isVisible().catch(() => false)) await sim.click().catch(() => {})
-      await page.waitForTimeout(2000); tirou = 'removi ' + (i + 1)
-    }
-    const vazio = await page.evaluate(() => /carrinho (está )?vazio|nenhum item|sem itens/i.test(document.body.innerText)).catch(() => false)
-    anota(`haytek carrinho depois do teste: ${tirou} · vazio=${vazio}`)
-    await foto('Haytek · 8 carrinho depois de limpar')
+    // tira do carrinho o que o teste pôs e confere
+    const lim = await haytekLimparCarrinho().catch((x) => ({ erro: x.message }))
+    anota('haytek carrinho depois do teste: ' + JSON.stringify(lim))
     haytekCarrinho = false
   }
+}
+
+// limpa o carrinho da Haytek: "Excluir" em cada item e confirma SÓ dentro da janela que abrir (nunca "Ir para entrega")
+async function haytekLimparCarrinho() {
+  haytekCarrinho = true
+  try {
+    await page.goto(`${HAYTEK}/admin/carrinho`, { waitUntil: 'domcontentloaded' })
+    for (let i = 0; i < 25; i++) { if (await page.getByText(/Carrinho/).count()) break; await page.waitForTimeout(1000) }
+    await page.waitForTimeout(3000)
+    for (let k = 0; k < 6; k++) {
+      const exc = page.getByRole('button', { name: /^\s*Excluir\s*$/i }).first()
+      if (!(await exc.count()) || !(await exc.isVisible().catch(() => false))) break
+      await exc.click(); await page.waitForTimeout(1500)
+      const dlg = await page.evaluate(() => { const d = document.querySelector('.ReactModal__Content, [role=dialog]'); return d ? d.innerText.replace(/\s+/g, ' ').slice(0, 300) : '' }).catch(() => '')
+      anota('haytek limpar: janela depois de Excluir: ' + dlg)
+      await foto('Haytek · limpar ' + (k + 1))
+      const ok = page.locator('.ReactModal__Content button, [role=dialog] button').filter({ hasText: /^\s*(sim|confirmar|excluir|remover|ok)\s*$/i }).first()
+      if (await ok.count()) { await ok.click(); anota('haytek limpar: confirmei na janela') } else anota('haytek limpar: sem botão de confirmar na janela')
+      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {}); await page.waitForTimeout(2500)
+    }
+    const txt = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ')).catch(() => '')
+    const resta = /OS:\s*\d+/.test(txt)
+    anota('haytek limpar: ainda tem item no carrinho = ' + resta + ' · ' + (txt.match(/Carrinho.{0,200}/) || [''])[0])
+    await foto('Haytek · carrinho final')
+    return { carrinho_vazio: !resta }
+  } finally { haytekCarrinho = false }
 }
 
 // só leitura: acha na tela tudo que fala de clip-on (campo, rótulo, opções) para mapear a regra
@@ -1385,7 +1401,11 @@ async function principal(token) {
     await abrir()
     let out
     try {
-      if (th.modo === 'preencher') {
+      if (th.modo === 'limpar') {
+        passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0; soLeitura = true; modoEnvio = false
+        await haytekEntrar(); await haytekEmpresa((R.haytek || {}).empresa || 'SP3485')
+        out = { ...(await haytekLimparCarrinho()), bloqueadas: [...new Set(bloqueadas)], rede: [...new Set(rede)].slice(0, 60) }
+      } else if (th.modo === 'preencher') {
         passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0; soLeitura = true; modoEnvio = false
         const ped = (await adm(`pedidos_lente?select=*&os=eq.${encodeURIComponent(th.os)}&order=oculos.asc&limit=1`))[0]
         if (!ped) throw new Error('OS não encontrada')
