@@ -274,8 +274,12 @@ const dlId=t=>'dl_'+Math.max(0,TIPOS_PRODUTO.indexOf(t));
 const CATP={};
 function catalogo(tipo){if(!tipo)return Promise.resolve();if(Array.isArray(CAT[tipo]))return Promise.resolve();
   if(!CATP[tipo])CATP[tipo]=catalogo1(tipo).finally(()=>{delete CATP[tipo];});return CATP[tipo];}
+const SERV='SERVIÇOS';
 async function catalogo1(tipo){
   CAT[tipo]='carregando';const nomes=[];
+  if(tipo===SERV){try{const r=await fetch(SB_URL+'/rest/v1/robo_regras?select=valor&chave=eq.servicos_catalogo',{headers:H});if(!r.ok)throw 0;
+      const v=((await r.json())[0]||{}).valor||{};CAT[tipo]=[...new Set(Object.values(v.todos||{}))].sort((a,b)=>a.localeCompare(b));}
+    catch(e){delete CAT[tipo];toast('NÃO FOI POSSÍVEL CARREGAR OS SERVIÇOS DA BRASLAB.');}return;}
   try{for(let de=0;;de+=1000){
       const r=await fetch(SB_URL+'/rest/v1/braslab_produtos?select=nome&ativo=is.true&tipo=eq.'+encodeURIComponent(tipo)+'&order=nome.asc',{headers:{...H,'Range-Unit':'items',Range:de+'-'+(de+999)}});
       if(!r.ok)throw 0;const l=await r.json();l.forEach(x=>nomes.push(x.nome));if(l.length<1000)break;}
@@ -287,20 +291,21 @@ async function catalogo1(tipo){
 // caixa com todas as lentes do tipo escolhido + lupa para buscar pelo nome; clicar escolhe a lente
 const LUPA='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
 function pickHTML(id,tipo,valor,dis){
-  return `<div class="pick" id="${id}" data-aberto="${valor?'0':'1'}" ${dis?'aria-disabled="true"':''}><button type="button" class="pickAtual" id="${id}Atual" aria-expanded="false"><b id="${id}Nome">${esc(valor||'')}</b><span>TROCAR LENTE</span></button><div class="pickCorpo"><div class="busca">${LUPA}<input id="${id}Busca" type="search" placeholder="${tipo?'BUSCAR PELO NOME DA LENTE':'ESCOLHA O TIPO PRIMEIRO'}" aria-label="Buscar lente pelo nome" ${tipo&&!dis?'':'disabled'}><span id="${id}N"></span></div>
-    <ul role="listbox" id="${id}Lista" aria-label="Lentes disponíveis"><li class="vazio">${tipo?'CARREGANDO AS LENTES DA BRASLAB…':'ESCOLHA O TIPO NA BRASLAB PARA VER AS LENTES.'}</li></ul></div></div>
+  const sv=tipo===SERV,w=sv?'SERVIÇO':'LENTE',ws=sv?'OS SERVIÇOS':'AS LENTES';
+  return `<div class="pick" id="${id}" data-aberto="${valor||sv?'0':'1'}" ${dis?'aria-disabled="true"':''}><button type="button" class="pickAtual" id="${id}Atual" aria-expanded="false"><b id="${id}Nome">${esc(valor||(sv?'SEM SERVIÇO':''))}</b><span>${sv?'ESCOLHER':'TROCAR'} ${w}</span></button><div class="pickCorpo"><div class="busca">${LUPA}<input id="${id}Busca" type="search" placeholder="${tipo?'BUSCAR PELO NOME D'+(sv?'O ':'A ')+w:'ESCOLHA O TIPO PRIMEIRO'}" aria-label="Buscar ${w.toLowerCase()} pelo nome" ${tipo&&!dis?'':'disabled'}><span id="${id}N"></span></div>
+    <ul role="listbox" id="${id}Lista" aria-label="${sv?'Serviços':'Lentes'} disponíveis"><li class="vazio">${tipo?'CARREGANDO '+ws+' DA BRASLAB…':'ESCOLHA O TIPO NA BRASLAB PARA VER AS LENTES.'}</li></ul></div></div>
     <div class="pickSel" id="${id}Sel"></div>`;
 }
 async function ligarPick(id,tipo,valor,aoEscolher){
   const box=$('#'+id);if(!box||!tipo)return;
-  await catalogo(tipo);const nomes=Array.isArray(CAT[tipo])?CAT[tipo]:[];
+  await catalogo(tipo);const sv=tipo===SERV,nomes=Array.isArray(CAT[tipo])?(sv?['SEM SERVIÇO',...CAT[tipo]]:CAT[tipo]):[];
   const busca=$('#'+id+'Busca'),ul=$('#'+id+'Lista'),n=$('#'+id+'N');let atual=valor||'';
   const tira=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
   const pinta=()=>{const q=tira(busca.value).split(/\s+/).filter(Boolean);
     const l=nomes.filter(x=>{const t=tira(x);return q.every(w=>t.includes(w));});
     n.textContent=l.length+' DE '+nomes.length;
-    ul.innerHTML=l.length?l.slice(0,400).map(x=>`<li role="option" tabindex="-1" aria-selected="${x===atual}">${esc(x)}</li>`).join('')+(l.length>400?`<li class="vazio">MAIS ${l.length-400} LENTES · REFINE A BUSCA</li>`:''):'<li class="vazio">NENHUMA LENTE COM ESSE NOME.</li>';
-    ul.querySelectorAll('li[role="option"]').forEach(li=>li.onclick=()=>{atual=li.textContent;$('#'+id+'Nome').textContent=atual;box.dataset.aberto='0';busca.value='';pinta();aoEscolher(atual);});};
+    ul.innerHTML=l.length?l.slice(0,400).map(x=>`<li role="option" tabindex="-1" aria-selected="${x===(atual||(sv?'SEM SERVIÇO':''))}">${esc(x)}</li>`).join('')+(l.length>400?`<li class="vazio">MAIS ${l.length-400} LENTES · REFINE A BUSCA</li>`:''):`<li class="vazio">${sv?(CAT[tipo]&&CAT[tipo].length?'NENHUM SERVIÇO COM ESSE NOME.':'O ROBÔ AINDA NÃO LEU OS SERVIÇOS DA BRASLAB.'):'NENHUMA LENTE COM ESSE NOME.'}</li>`;
+    ul.querySelectorAll('li[role="option"]').forEach(li=>li.onclick=()=>{atual=sv&&li.textContent==='SEM SERVIÇO'?'':li.textContent;$('#'+id+'Nome').textContent=atual||'SEM SERVIÇO';box.dataset.aberto='0';busca.value='';pinta();aoEscolher(atual);});};
   busca.oninput=pinta;pinta();
   $('#'+id+'Atual').onclick=()=>{box.dataset.aberto='1';busca.focus();const s=ul.querySelector('[aria-selected="true"]');if(s)s.scrollIntoView({block:'nearest'});};
   const s=ul.querySelector('[aria-selected="true"]');if(s)s.scrollIntoView({block:'nearest'});
@@ -489,7 +494,7 @@ function blocoEspecial(p){
       <div class="fld"><label for="eLab">LABORATÓRIO</label><select id="eLab">${opt(['BRASLAB','HAYTEK'],s.lab)}</select></div>
       ${s.lab==='BRASLAB'?`
       <div class="fld"><label for="eTipo">TIPO NA BRASLAB</label><select id="eTipo"><option value="">ESCOLHA</option>${opt(TIPOS_PRODUTO,s.tipo)}</select></div>
-      ${['VISÃO SIMPLES','MULTIFOCAL ACABADO'].includes(s.tipo)?'':`<div class="fld" style="min-width:200px"><label for="eServ">SERVIÇO / TRATAMENTO</label><input id="eServ" value="${esc(s.servico)}" placeholder="EX.: C.O CLEAN"></div>`}
+      ${['VISÃO SIMPLES','MULTIFOCAL ACABADO'].includes(s.tipo)?'':`<div class="fld" style="flex-basis:100%"><label for="eServBusca">SERVIÇO / TRATAMENTO DA BRASLAB (EX.: AR AZUL) · CLIQUE PARA ESCOLHER</label>${pickHTML('eServ',SERV,s.servico,false)}</div>`}
       <div class="fld" style="flex-basis:100%"><label for="eProdBusca">LENTE · TODAS AS LENTES DA BRASLAB DESTE TIPO · CLIQUE PARA ESCOLHER</label>${pickHTML('eProd',s.tipo,s.produto,false)}</div>`
       :`
       <div class="fld"><label for="eLinha">LINHA</label><select id="eLinha">${opt(HAYTEK_LINHAS,s.linha)}</select></div>
@@ -538,7 +543,7 @@ function ligarEspecial(){
     ch('eLab','lab');{const e=document.getElementById('eTipo');if(e)e.onchange=()=>{s.tipo=e.value;s.produto='';desenharDetalhe();};}
     document.querySelectorAll('[data-sug]').forEach(b=>b.onclick=()=>{const x=sugestoesEsp(p)[Number(b.dataset.sug)];s.tipo=x.tipo;s.produto=x.produto;desenharDetalhe();});
     on('sugHaytek',()=>{Object.assign(s,haytekSugerida(p));desenharDetalhe();});
-    if(s.lab==='BRASLAB')ligarPick('eProd',s.tipo,s.produto,v=>{s.produto=v;});ch('eServ','servico');ch('eLinha','linha');ch('eMat','material');ch('eTrat','tratamento');ch('eObs','obs');
+    if(s.lab==='BRASLAB')ligarPick('eProd',s.tipo,s.produto,v=>{s.produto=v;});ligarPick('eServ',SERV,s.servico,v=>{s.servico=v;});ch('eLinha','linha');ch('eMat','material');ch('eTrat','tratamento');ch('eObs','obs');
     document.querySelectorAll('[data-eo]').forEach(i=>i.onchange=()=>{let r=s.receita.find(x=>x.olho===i.dataset.eo);if(!r){r={olho:i.dataset.eo};s.receita.push(r);}
       const v=String(i.value).trim().replace(',','.');r[i.dataset.ek]=v===''?null:Number(v);desenharDetalhe();});
     on('espPedir',()=>{
