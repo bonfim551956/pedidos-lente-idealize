@@ -659,6 +659,96 @@ async function haytekMapa(th, R) {
   return { ok: true, bloqueadas: [...new Set(bloqueadas)].slice(0, 20), rede: [...new Set(rede)].slice(0, 60) }
 }
 
+// ---------- HAYTEK · decisão e preenchimento (modo TESTE: preenche e tira prints, não põe no carrinho) ----------
+// Regra (Diego, 24/12/2026): só multifocal com adição < 1,00 ou > 3,00; venda abaixo de R$ 400 NÃO pede;
+// a partir de R$ 400: índice 1.56 pede direto, outro índice pede aprovação do diretor.
+function haytekDecisao(p, R) {
+  const H = R.haytek || {}, q = H.quando || {}
+  const a = (((p.pdv || {}).lentes || [])[0] || {}).atributos || {}
+  const ads = (p.receita || []).map((x) => Number(x.ad)).filter((x) => x)
+  const mf = a.categoria === 'multifocal' || ads.length > 0
+  const fora = ads.some((x) => x > Number(q.adicao_acima ?? 3) || x < Number(q.adicao_abaixo ?? 1))
+  if (!mf || !fora) return { vai: false }
+  const t = String(a.tratamento || '').toUpperCase() + ' ' + String(p.lente_pdv || '').toUpperCase()
+  const idx = String(a.indice || (/1[.,]59/.test(t) ? '1.59' : '1.56'))
+  let mat = idx === '1.59' ? '1.59 POLI' : '1.56'
+  if (/BLUE|FILTRO AZUL/.test(t)) mat += ' FILTRO AZUL'
+  if (/FOTO/.test(t)) mat += ' FOTOSSENSIVEL'
+  const sku = (H.skus || {})[mat]
+  const temAR = /\bAR\b|ANTIRREFLEXO/.test(t)
+  const valor = Number(p.valor_venda || 0), minimo = Number(H.valor_minimo ?? 400)
+  let acao = 'PEDIR'
+  if (valor < minimo) acao = 'NAO_PEDIR'
+  else if (!(H.direto_indices || ['1.56']).includes(idx)) acao = 'APROVAR'
+  return { vai: true, acao, idx, material: mat, sku, tratamento: temAR ? (H.tratamento_antirreflexo || 'Antirreflexo Verde') : (H.tratamento_incolor || 'Antirrisco'), valor, minimo, modelo: (H.modelos || {})[String(p.arm_modelo || '')] }
+}
+async function haytekPreencher(p, R) {
+  const d = haytekDecisao(p, R)
+  anota('haytek decisão: ' + JSON.stringify(d))
+  if (!d.vai) throw new Error('Este pedido não se encaixa na regra da Haytek (multifocal com adição abaixo de 1,00 ou acima de 3,00).')
+  if (d.acao === 'NAO_PEDIR') throw new Error(`VENDA ABAIXO DE R$ ${d.minimo.toFixed(2).replace('.', ',')} — NÃO PEDIR NA HAYTEK (venda R$ ${d.valor.toFixed(2).replace('.', ',')}).`)
+  if (!d.sku) throw new Error('Sem código Haytek para o material ' + d.material + ' (Cadastros → Haytek).')
+  await haytekEntrar()
+  await haytekEmpresa((R.haytek || {}).empresa || 'SP3485')
+  await page.goto(`${HAYTEK}/admin/surfacado/empenho/${d.sku}`, { waitUntil: 'domcontentloaded' })
+  for (let i = 0; i < 25; i++) { if (await page.locator('[id="od.esferico"]').count()) break; await page.waitForTimeout(1000) }
+  const titulo = await page.evaluate(() => (document.body.innerText.match(/Haytek[^\n]{0,60}Freeform[^\n]{0,40}/) || [''])[0]).catch(() => '')
+  anota('haytek tela do produto: ' + titulo)
+  const enc = async (sel, v, rot) => {
+    if (v == null || v === '') return
+    const e = page.locator(sel).first()
+    if (!(await e.count())) { anota('haytek: campo não encontrado ' + rot); return }
+    await e.click().catch(() => {}); await e.fill(String(v)).catch((x) => anota('haytek: não preencheu ' + rot + ' ' + String(x.message).slice(0, 60)))
+    await e.press('Tab').catch(() => {})
+    const lido = await e.inputValue().catch(() => '?'); anota(`haytek ${rot}: ${v} → campo "${lido}"`)
+  }
+  const virg = (v) => (v == null || v === '' ? '' : grau(v).replace('.', ','))
+  const rx = (o) => (p.receita || []).find((x) => x.olho === o) || {}
+  await enc('input[name="os"]', p.oc || p.os, 'OS')
+  await enc('input[name="name"]', String(p.cliente || '').slice(0, 60), 'cliente')
+  await enc('input[name="opticsName"]', 'IDEALIZE SAO VICENTE', 'ótica')
+  for (const [o, k] of [['OD', 'od'], ['OE', 'oe']]) {
+    const x = rx(o)
+    await enc(`[id="${k}.esferico"]`, virg(x.esf ?? 0), 'esférico ' + o)
+    await enc(`[id="${k}.cilindrico"]`, x.cil ? virg(x.cil) : '', 'cilíndrico ' + o)
+    await enc(`[id="${k}.eixo"]`, x.cil ? x.eixo : '', 'eixo ' + o)
+    await enc(`[id="${k}.adicao"]`, virg(x.ad), 'adição ' + o)
+    await enc(`[id="${k}-dnp"]`, x.dnp, 'DNP ' + o)
+    await enc(`[id="${k}-altura"]`, x.alt, 'altura ' + o)
+  }
+  await enc('[id="frame.width"]', p.arm_mha, 'largura (MHA)')
+  await enc('[id="frame.height"]', p.arm_mva, 'altura (MVA)')
+  await enc('[id="frame.bridge"]', p.arm_ponte, 'ponte')
+  await enc('[id="frame.rim"]', p.arm_dma, 'aro/diagonal (DMA)')
+  const radio = async (nome, texto) => {
+    const r = await page.evaluate(({ nome, texto }) => {
+      const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
+      const rs = [...document.querySelectorAll(`input[type=radio][name="${nome}"]`)]
+      const rot = (e) => { const l = (e.id && document.querySelector(`label[for="${e.id}"]`)) || e.closest('label'); return l ? l.innerText : (e.parentElement?.innerText || '') }
+      const alvo = rs.find((e) => n(rot(e)).startsWith(n(texto)))
+      if (!alvo) return 'não achei "' + texto + '" em: ' + rs.map((e) => n(rot(e))).join(' | ')
+      (alvo.closest('label') || alvo).click(); return alvo.checked ? 'marcado ' + n(rot(alvo)) : 'cliquei ' + n(rot(alvo))
+    }, { nome, texto }).catch((x) => 'erro ' + x.message)
+    anota(`haytek ${nome}: ${r}`)
+  }
+  const acetato = !/METAL|FIO|NYLON|PARAFUS/i.test(String(p.arm_tipo || ''))
+  await radio('frame.material', acetato ? 'Acetato' : 'Metal')
+  await radio('treatment', d.tratamento)
+  await radio('color.enabled', 'Não')
+  await radio('corredor', 'Automático')
+  // formato da armação: modelo da loja → modelo Haytek (Cadastros → Haytek)
+  const fmt = await page.evaluate((m) => {
+    const cands = [...document.querySelectorAll('[class*="frame" i] img, [class*="modelo" i] img, [class*="shape" i] img, img[alt*="armaç" i], img[alt*="model" i]')]
+    return { total: cands.length, ex: cands.slice(0, 20).map((i) => (i.alt || i.src.split('/').pop()).slice(0, 30)), pedido: m }
+  }, d.modelo || '').catch(() => ({}))
+  anota('haytek formatos de armação na tela: ' + JSON.stringify(fmt))
+  await foto('Haytek · preenchido (topo)')
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight / 2)); await page.waitForTimeout(800); await foto('Haytek · preenchido (meio)')
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(800); await foto('Haytek · preenchido (fim)')
+  await haytekRetrato('depois de preencher')
+  return { situacao: 'SIMULADO', decisao: d }
+}
+
 // só leitura: acha na tela tudo que fala de clip-on (campo, rótulo, opções) para mapear a regra
 async function mapearClipon(onde) {
   const r = await page.evaluate(() => {
@@ -1194,7 +1284,15 @@ async function principal(token) {
     await adm('robo_regras?chave=eq.teste_haytek', { method: 'PATCH', body: JSON.stringify({ valor: {} }) })
     await abrir()
     let out
-    try { out = await haytekMapa(th, R) } catch (e) { await foto('Haytek · erro'); out = { erro: String(e.message).slice(0, 300), bloqueadas: [...new Set(bloqueadas)], rede: [...new Set(rede)].slice(0, 60) } } finally { soLeitura = false }
+    try {
+      if (th.modo === 'preencher') {
+        passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0; soLeitura = true; modoEnvio = false
+        const ped = (await adm(`pedidos_lente?select=*&os=eq.${encodeURIComponent(th.os)}&order=oculos.asc&limit=1`))[0]
+        if (!ped) throw new Error('OS não encontrada')
+        ped.oc = String(ped.os)
+        out = { os: th.os, ...(await haytekPreencher(ped, R)), bloqueadas: [...new Set(bloqueadas)], rede: [...new Set(rede)].slice(0, 60) }
+      } else out = await haytekMapa(th, R)
+    } catch (e) { await foto('Haytek · erro'); out = { erro: String(e.message).slice(0, 300), bloqueadas: [...new Set(bloqueadas)], rede: [...new Set(rede)].slice(0, 60) } } finally { soLeitura = false }
     await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify([{ chave: 'teste_haytek_resultado', valor: { em: new Date().toISOString(), ...out, passos: [...passos], prints } }]) })
     return { status: 200, corpo: { teste_haytek: 'feito' } }
