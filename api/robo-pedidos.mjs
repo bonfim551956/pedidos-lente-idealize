@@ -309,6 +309,7 @@ async function fazerProntaTeste(p, R, regra) {
     await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {})
   }
   await abrirProntas()
+  const urlProntas = page.url()   // endereço da tela de Lentes prontas, para voltar direto no segundo olho
   // o portal lembra o último tipo/favoritos escolhidos por quem usou: acerta antes de buscar
   await prepararProntas(multifocal ? 'MULTIFOCAL ACABADO' : 'VISÃO SIMPLES', false)
   await foto('P1 Lentes prontas')
@@ -343,9 +344,11 @@ async function fazerProntaTeste(p, R, regra) {
     if (aberto) {   // outro produto já aberto: volta para Lentes prontas e busca de novo
       // fecha o aviso "Itens adicionados ao carrinho" e recomeça do início do portal (o carrinho fica guardado)
       await page.getByText(/Continuar Comprando/i).first().click({ timeout: 3000 }).catch(() => {})
-      await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' }).catch(() => {}); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
-      await abrirProntas(); await prepararProntas(multifocal ? 'MULTIFOCAL ACABADO' : 'VISÃO SIMPLES', false)
-      anota(`reabriu Lentes prontas para ${produto} (carrinho: ${await qtdCarrinho()})`)
+      await page.goto(urlProntas, { waitUntil: 'domcontentloaded' }).catch(() => {}); await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {}); await page.waitForTimeout(3000)
+      let tem = await page.evaluate(() => [...document.querySelectorAll('select')].some((s) => [...s.options].some((o) => /MULTIFOCAL ACABADO/i.test(o.text)))).catch(() => false)
+      if (!tem) { await abrirProntas(); tem = await page.evaluate(() => [...document.querySelectorAll('select')].some((s) => [...s.options].some((o) => /MULTIFOCAL ACABADO/i.test(o.text)))).catch(() => false) }
+      await prepararProntas(multifocal ? 'MULTIFOCAL ACABADO' : 'VISÃO SIMPLES', false)
+      anota(`reabriu Lentes prontas para ${produto}: ${new URL(urlProntas).pathname} → ${new URL(page.url()).pathname} · tela ok=${tem} · carrinho ${await qtdCarrinho()}`)
       const b2 = page.locator('#consultaItem, input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
       if (await b2.count()) { await b2.fill(termo).catch(() => {}); await b2.press('Enter').catch(() => {}); await page.waitForTimeout(4000) }
     }
