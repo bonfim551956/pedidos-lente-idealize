@@ -775,7 +775,25 @@ async function fazer(p, R) {
   await preencher('#diametro', p.arm_diametro, 'diâmetro')
   await escolher('situacaoAro', p.arm_situacao === 'USADO' ? 'USADO' : 'NOVO', 'situação do aro')   // a loja monta: sempre aro novo
   await foto('4 Armação')
-  if ((p.receita || []).some((x) => Number(x.esf || 0) + Number(x.ad || 0) >= 5 || Number(x.esf || 0) >= 5)) await mapearClipon('aba Armação')
+  // clip-on: a Braslab pergunta quando o grau positivo (longe ou perto) chega a +5,00 — a loja não usa clip-on: marca "NÃO"
+  // (aprovado pelo Diego em 24/12/2026). Escolhe pela palavra escrita ao lado da bolinha, não pelo valor interno do portal.
+  const cl = await page.evaluate(() => {
+    const radios = [...document.querySelectorAll('input[type=radio][name=Radio_Clipon]')]
+    if (!radios.length || !radios.some((r) => r.offsetParent)) return { tem: false }
+    const rot = (r) => { const l = (r.id && document.querySelector(`label[for="${r.id}"]`)) || r.closest('label'); let t = l ? l.innerText : ''
+      if (!t) { let n = r.nextSibling; while (n && !t) { t = (n.textContent || '').trim(); n = n.nextSibling } }
+      return String(t).replace(/\s+/g, ' ').trim() }
+    const ops = radios.map((r) => ({ r, t: rot(r) }))
+    const nao = ops.find((o) => /^n[aã]o\.?$/i.test(o.t))
+    if (!nao) return { tem: true, ok: false, ops: ops.map((o) => `${o.r.id}=${o.r.value}:"${o.t}"`).join(' | ') }
+    nao.r.click(); nao.r.checked = true; nao.r.dispatchEvent(new Event('change', { bubbles: true }))
+    return { tem: true, ok: nao.r.checked, escolhido: `${nao.r.id}=${nao.r.value}:"${nao.t}"`, ops: ops.map((o) => `${o.r.id}=${o.r.value}:"${o.t}"`).join(' | ') }
+  }).catch((x) => ({ tem: true, ok: false, ops: 'erro ' + x.message }))
+  if (cl.tem) {
+    anota('clip-on: ' + (cl.ok ? 'marcado NÃO (' + cl.escolhido + ')' : 'não achei a opção NÃO') + ' · opções ' + cl.ops)
+    if (!cl.ok) throw new Error('A Braslab pede a informação de clip-on e não achei a opção "NÃO" na tela. Nada foi pedido. Mostre ao Claude.')
+    await foto('4b Clip-on')
+  }
   const inv4 = await inventario()
 
   // 5. Paciente e Obs.
