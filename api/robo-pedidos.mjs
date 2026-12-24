@@ -16,7 +16,8 @@ const ADM_URL = 'https://xxmrdadnchxdsfinvzsp.supabase.co'
 const ADM_CHAVE = process.env.ADM_CHAVE || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh4bXJkYWRuY2h4ZHNmaW52enNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM0MzI2NDgsImV4cCI6MjA5OTAwODY0OH0.vq3SGXJjmqJ68rcl-nplayx4L_xhy7VMtOAkbvlsep8'
 const BRASLAB = 'https://web.braslaboptical.com.br'
 const TEMPO = 30000
-const MAX_PEDIDOS = 1
+const MAX_PEDIDOS = 3          // por chamada, um depois do outro (o carrinho da Braslab é um só)
+const LIMITE_NOVO_MS = 130000  // só começa outro pedido se a chamada tem menos de 130 s (a Vercel corta em 300 s)
 
 const espera = (ms) => new Promise((r) => setTimeout(r, ms))
 const H = { apikey: ADM_CHAVE, Authorization: `Bearer ${ADM_CHAVE}`, 'Content-Type': 'application/json' }
@@ -550,10 +551,46 @@ async function enviarPedido() {
   }).catch(() => '')
   if (recusa) {
     anota('Braslab recusou: ' + recusa)
+    if (/clip/i.test(recusa)) { await page.locator('.swal2-confirm, .swal-button, .confirm, button:has-text("OK")').first().click({ timeout: 2000 }).catch(() => {}); for (const a of ['Armação', 'Receita', 'Pedido']) { await aba(a).catch(() => {}); await mapearClipon('depois da recusa · aba ' + a) } }
     throw Object.assign(new Error('A BRASLAB RECUSOU O PEDIDO (nada foi enviado): ' + recusa), { recusado: true })
   }
   const corpo = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 600)
   return textos.join(' || ') + ' || ' + corpo
+}
+
+// catálogo de serviços (Cadastros/pedido especial): guarda código e nome de todos os serviços que o portal lista para a lente
+async function guardarServicos(produto) {
+  const lista = await page.evaluate(() => [...document.querySelectorAll('tr')].filter((tr) => tr.offsetParent && tr.cells.length >= 3)
+    .map((tr) => ({ codigo: (tr.cells[0].innerText || '').trim(), nome: (tr.cells[1].innerText || '').replace(/\s+/g, ' ').trim() }))
+    .filter((x) => /^\d{3,6}$/.test(x.codigo) && x.nome)).catch(() => [])
+  if (!lista.length) { anota('catálogo de serviços: nada lido'); return }
+  const atual = ((await adm('robo_regras?select=valor&chave=eq.servicos_catalogo'))[0] || {}).valor || {}
+  const todos = { ...(atual.todos || {}) }; lista.forEach((x) => { todos[x.codigo] = x.nome })
+  const porProduto = { ...(atual.por_produto || {}) }; if (produto) porProduto[produto] = lista.map((x) => x.codigo)
+  await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ chave: 'servicos_catalogo', valor: { atualizado: new Date().toISOString(), todos, por_produto: porProduto }, descricao: 'Serviços/tratamentos da Braslab lidos pelo robô (para o pedido especial)', atualizado_por: 'ROBÔ' }]) })
+  anota(`catálogo de serviços: ${lista.length} serviços guardados`)
+}
+
+// só leitura: acha na tela tudo que fala de clip-on (campo, rótulo, opções) para mapear a regra
+async function mapearClipon(onde) {
+  const r = await page.evaluate(() => {
+    const out = []
+    const desc = (e) => `${e.tagName}#${e.id || ''}[${e.name || ''}] type=${e.type || ''} vis=${!!e.offsetParent} val=${(e.value || '').slice(0, 20)}` +
+      (e.tagName === 'SELECT' ? ' opções=' + [...e.options].map((o) => o.value + ':' + o.text).join('|') : '')
+    for (const e of document.querySelectorAll('input,select,textarea,label,button,a,[onclick],p,span,div,td')) {
+      const txt = e.childElementCount === 0 ? (e.textContent || '') : ''
+      const hit = /clip/i.test((e.id || '') + ' ' + (e.name || '') + ' ' + (e.getAttribute('onclick') || '') + ' ' + (e.getAttribute('for') || '') + ' ' + txt)
+      if (!hit) continue
+      let d = desc(e) + (txt ? ' texto="' + txt.trim().slice(0, 80) + '"' : '')
+      const box = e.closest('div')
+      if (box) { const ins = [...box.querySelectorAll('input,select')].slice(0, 4).map(desc); if (ins.length) d += ' · perto: ' + ins.join(' ; ') }
+      out.push(d)
+      if (out.length >= 15) break
+    }
+    return out
+  }).catch((x) => ['erro ' + x.message])
+  anota(`clip-on (${onde}): ` + (r.length ? r.join(' || ') : 'nada com "clip" na tela'))
 }
 
 // regra automática de multifocal (Cadastros → Regras de lente), fora as exceções: armação poli e grau alto (Cadastros → Grau e armação)
@@ -705,6 +742,7 @@ async function fazer(p, R) {
     else anota('campo de busca de serviço continua escondido')
     anota('lista de serviços: ' + await page.evaluate(() => { const m = [...document.querySelectorAll('.modal.show, .modal.in, [id*=ervico]')].find((e) => e.offsetParent); return m ? m.innerText.replace(/\s+/g, ' ').slice(0, 600) : 'nenhuma janela de serviços visível' }).catch((x) => 'erro ' + x.message))
     await foto('3a Serviços lista')
+    await guardarServicos(p.braslab_produto).catch((x) => anota('catálogo de serviços: ' + String(x.message).slice(0, 80)))
     // na lista "Serviços / Tratamentos", acha a linha do serviço (ignorando pontos e espaços) e clica no "+"
     const alvoSv = servico.normalize('NFD').replace(/[^A-Za-z0-9]/g, '').toUpperCase()
     const add = await page.evaluate((alvo) => {
@@ -737,6 +775,7 @@ async function fazer(p, R) {
   await preencher('#diametro', p.arm_diametro, 'diâmetro')
   await escolher('situacaoAro', p.arm_situacao === 'USADO' ? 'USADO' : 'NOVO', 'situação do aro')   // a loja monta: sempre aro novo
   await foto('4 Armação')
+  if ((p.receita || []).some((x) => Number(x.esf || 0) + Number(x.ad || 0) >= 5 || Number(x.esf || 0) >= 5)) await mapearClipon('aba Armação')
   const inv4 = await inventario()
 
   // 5. Paciente e Obs.
@@ -1058,11 +1097,18 @@ async function principal(token) {
       body: JSON.stringify([{ chave: 'teste_preco_resultado', valor: { em: new Date().toISOString(), os: tp.os, ...out, passos: [...passos], prints } }]) })
     return { status: 200, corpo: { teste_preco: 'feito' } }
   }
-  const fila = await adm(`pedidos_lente?select=*&status=eq.APROVADO&robo_situacao=eq.AGUARDANDO&order=aprovado_em.asc&limit=${MAX_PEDIDOS}`)
+  const inicio = Date.now()
+  const proximo = async () => (await adm(`pedidos_lente?select=*&status=eq.APROVADO&robo_situacao=eq.AGUARDANDO&order=aprovado_em.asc&limit=1`))[0]
+  const fila = [await proximo()].filter(Boolean)
   const res = { fila: fila.length, modo: modoEnvio ? 'ENVIAR' : 'TESTE', feitos: [] }
   if (!fila.length) return { status: 200, corpo: res }
+  // outra chamada ainda trabalhando (pedido em PROCESSANDO há menos de 6 min): não entra junto
+  const ocupado = await adm(`pedidos_lente?select=id&robo_situacao=eq.PROCESSANDO&robo_em=gt.${new Date(Date.now() - 6 * 60000).toISOString()}&limit=1`).catch(() => [])
+  if (ocupado && ocupado.length) return { status: 200, corpo: { ...res, ocupado: true } }
   await abrir()
-  for (const p0 of fila) {
+  for (let n = 0; n < MAX_PEDIDOS; n++) {
+    const p0 = n === 0 ? fila[0] : (Date.now() - inicio < LIMITE_NOVO_MS ? await proximo() : null)
+    if (!p0) break
     // reserva o pedido (se outra chamada já pegou, pula)
     const r = await patch(p0.id, { robo_situacao: 'PROCESSANDO', robo_em: new Date().toISOString(), robo_tentativas: (p0.robo_tentativas || 0) + 1 }, '&robo_situacao=eq.AGUARDANDO')
     if (!r || !r.length) continue
