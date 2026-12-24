@@ -763,26 +763,19 @@ async function haytekPreencher(p, R) {
     await sm.scrollIntoViewIfNeeded().catch(() => {}); await sm.click().catch(() => {}); await page.waitForTimeout(2000)
     // a janela "Escolha o modelo aproximado" mostra os modelos #01, #02… em ordem: clica no da regra
     const mods = await page.evaluate((n) => {
-      const titulos = [...document.querySelectorAll('h1,h2,h3,h4,h5,p,div,span')].filter((e) => e.childElementCount === 0 && /Escolha o modelo aproximado/i.test(e.textContent) && e.offsetParent)
-      const tit = titulos[titulos.length - 1]   // o da janela aberta (o da página vem antes)
-      // 1º tenta pelo número escrito (#08)
+      // só dentro da janela aberta (react-modal); nunca clica fora dela
+      const dlg = document.querySelector('.ReactModal__Content, [role=dialog][aria-modal="true"], [role=dialog]')
+      if (!dlg) return { ok: false, msg: 'janela de modelos não abriu' }
+      const limpo = dlg.outerHTML.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/data:image[^"]+/g, 'data').replace(/\s+/g, ' ')
       const cod = '#' + String(n).padStart(2, '0')
-      const txt = [...document.querySelectorAll('*')].filter((e) => e.childElementCount === 0 && e.offsetParent && (e.textContent || '').trim() === cod)
-      if (txt.length) { const c = txt[txt.length - 1].closest('button,[role=button],a,label,li,div') || txt[txt.length - 1]; c.click(); return { ok: true, escolhido: cod, por: 'texto' } }
-      if (tit) { let caixa = tit; for (let i = 0; i < 4 && caixa.parentElement; i++) caixa = caixa.parentElement
-        const limpo = caixa.outerHTML.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/data:image[^"]+/g, 'data').replace(/\s+/g, ' ')
-        const alvos = [...caixa.querySelectorAll('button,[role=button],img,li,label')].filter((e) => e.offsetParent)
-        if (alvos.length >= 13 && alvos[n - 1]) { alvos[n - 1].click(); return { ok: true, escolhido: 'item ' + n + ' de ' + alvos.length, por: 'posição', html: limpo.slice(0, 1500) } }
-        return { ok: false, msg: 'não achei o modelo ' + cod, alvos: alvos.length, html: limpo.slice(0, 2500) } }
-      let box = tit; while (box && box.querySelectorAll('img').length < 6) box = box.parentElement
-      if (!box) return { ok: false, msg: 'janela de modelos não achada' }
-      const imgs = [...box.querySelectorAll('img')].filter((i) => i.offsetParent || true)
-      const lista = imgs.map((i) => (i.alt || i.src.split('/').pop() || '').slice(0, 40))
-      const porNome = imgs.find((i) => new RegExp('(^|[^0-9])0?' + n + '([^0-9]|$)').test((i.alt || '') + ' ' + (i.src.split('/').pop() || '')))
-      const alvo = porNome || imgs[n - 1]
-      if (!alvo) return { ok: false, msg: 'modelo ' + n + ' não existe', lista }
-      alvo.scrollIntoView({ block: 'center' }); (alvo.closest('button,[role=button],a,label,div[class]') || alvo).click()
-      return { ok: true, escolhido: (alvo.alt || alvo.src.split('/').pop()), por: porNome ? 'nome' : 'posição', total: imgs.length, lista }
+      const txt = [...dlg.querySelectorAll('*')].filter((e) => e.childElementCount === 0 && (e.textContent || '').trim() === cod)
+      if (txt.length) { const c = txt[0].closest('button,[role=button],a,label,li') || txt[0].parentElement; c.click(); return { ok: true, escolhido: cod, por: 'texto' } }
+      const alvos = [...dlg.querySelectorAll('button,[role=button],li,label')].filter((e) => e.querySelector('img,svg') || /#\d\d/.test(e.innerText || ''))
+      const imgs = [...dlg.querySelectorAll('img')]
+      const porImg = imgs.find((i) => new RegExp('(^|[^0-9])0?' + n + '([^0-9]|$)').test((i.alt || '') + ' ' + (i.src.split('/').pop() || '')))
+      if (porImg) { (porImg.closest('button,[role=button],a,label,li') || porImg).click(); return { ok: true, escolhido: porImg.alt || porImg.src.split('/').pop(), por: 'imagem' } }
+      if (alvos.length >= n && alvos.length <= 30) { alvos[n - 1].click(); return { ok: true, escolhido: 'item ' + n + ' de ' + alvos.length, por: 'posição' } }
+      return { ok: false, msg: 'não achei o modelo ' + cod + ' na janela', alvos: alvos.length, imgs: imgs.slice(0, 20).map((i) => (i.alt || i.src.split('/').pop()).slice(0, 40)), html: limpo.slice(0, 2500) }
     }, Number(d.modelo || 0)).catch((x) => ({ ok: false, msg: x.message }))
     anota('haytek modelo de armação: ' + JSON.stringify(mods).slice(0, 2000) + ' · regra pede o ' + (d.modelo || '?'))
     await page.waitForTimeout(1500)
