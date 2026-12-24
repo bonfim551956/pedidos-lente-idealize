@@ -78,7 +78,10 @@ async function abrir() {
         const nomesOp = [...corpo.matchAll(/(?:query|mutation)\s+([A-Za-z0-9_]+)/g)].map((x) => x[1]).concat([...corpo.matchAll(/"operationName"\s*:\s*"([^"]+)"/g)].map((x) => x[1]))
         const LEITURA = /^(User|numbersHome|loginJwt|config|Address|newCart|ConfigProduct|ProductPriceWithOptions|FreightGatewayV2|checkoutPrice|CheckoutCondition|GetOrderHistory|GetOrderStatusDetail|Get[A-Z]\w*|List\w*)$/
         const MEXE_CARR = /cart|carrinho/i
-        const perigoso = nomesOp.find((n) => !LEITURA.test(n) && (/order|pedido|finaliz|checkout|place|confirm|submit|purchase|compra|empenh|pay|pagar/i.test(n) || (!haytekCarrinho && MEXE_CARR.test(n))))
+        // no teste do carrinho: deixa passar escolher entrega/pagamento/endereço; fechar pedido continua barrado
+        const FECHAR = /finish|finaliz|place|createorder|create_order|confirm|submit|purchase|compra|conclu|close|fechar|send|enviar|empenh|generate|gerar/i
+        const ETAPA = /freight|frete|shipping|entrega|deliver|address|endereco|payment|pagamento|condition|condicao|price|preco|cart|carrinho|method|metodo|option|opcao/i
+        const perigoso = nomesOp.find((n) => !LEITURA.test(n) && (haytekCarrinho ? (FECHAR.test(n) || (!ETAPA.test(n) && /order|pedido|checkout|pay|pagar/i.test(n))) : (/order|pedido|finaliz|checkout|place|confirm|submit|purchase|compra|empenh|pay|pagar/i.test(n) || MEXE_CARR.test(n))))
         if (/graphql/i.test(caminho) && perigoso) { bloqueadas.push(`${m} ${caminho} ${perigoso}`); return route.abort() }
         const FECHA = /order|pedido|finaliz|checkout|place|confirm|submit|purchase|compra|empenh/i
         const CARR = /cart|carrinho|frete|shipping|deliver|entrega|payment|pagamento|address|endereco|coupon|cupom|remove|item/i
@@ -825,35 +828,56 @@ async function haytekCarrinhoTeste(p, R) {
     }
     const c1 = await haytekRetrato('carrinho')
     // avança pelas etapas (entrega, pagamento…) sem nunca clicar em finalizar/confirmar pedido
-    for (let etapa = 1; etapa <= 3; etapa++) {
-      const prox = page.locator('button').filter({ hasText: /^\s*(Ir para|Continuar|Próximo|Avançar|Seguir)/i }).filter({ hasNotText: /finaliz|confirmar|concluir|fechar|enviar pedido|cancelar/i }).last()
-      if (!(await prox.count()) || !(await prox.isVisible().catch(() => false))) { anota('haytek etapa ' + etapa + ': sem botão para avançar'); break }
-      const rot = (await prox.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
-      await prox.click().catch(() => {}); await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(3000)
-      anota(`haytek etapa ${etapa}: cliquei "${rot}"`)
-      await haytekRetrato('etapa ' + etapa + ' (' + rot + ')')
-      for (const [r2, val] of [['frete', H.frete || 'Entrega Haytek'], ['pagamento', H.pagamento || '30 DIAS FATURADO']]) {
+    // "Ir para entrega" abre a janela "Você está fechando apenas o pedido Surfaçado…": esse Confirmar só leva às telas de entrega (Diego, 24/12)
+    // depois: escolhe a entrega (grátis; senão a mais barata; diferença de até R$ 5 → a de menor prazo) e o pagamento da regra,
+    // e avança pelas telas SEM nunca clicar no botão que fecha o pedido
+    const ir = page.locator('button').filter({ hasText: /^\s*Ir para entrega\s*$/i }).first()
+    if (await ir.count()) { await ir.click().catch(() => {}); await page.waitForTimeout(1500) }
+    const jan = page.locator('.ReactModal__Content, [role=dialog]').first()
+    const txtJan = (await jan.innerText().catch(() => '')).replace(/\s+/g, ' ')
+    anota('haytek janela: ' + txtJan.slice(0, 200))
+    if (/fechando apenas o pedido/i.test(txtJan)) { await jan.locator('button').filter({ hasText: /^\s*Confirmar\s*$/i }).first().click().catch(() => {}); anota('haytek: confirmei "fechando apenas o pedido Surfaçado" (vai para a entrega)') }
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(3000)
+    const escolherEntrega = async () => {
+      const ops = await page.evaluate(() => {
+        const n = (s) => String(s || '').replace(/\s+/g, ' ').trim()
+        return [...document.querySelectorAll('input[type=radio]')].filter((r) => r.offsetParent || r.closest('label')?.offsetParent).map((r, i) => {
+          const box = r.closest('label') || r.closest('li') || r.closest('div') || r.parentElement
+          const t = n(box?.innerText); const preco = /gr[aá]tis/i.test(t) ? 0 : Number(((t.match(/R\$\s*([\d.]+,\d{2})/) || [])[1] || '').replace(/\./g, '').replace(',', '.'))
+          const prazo = Number((t.match(/(\d+)\s*(dia|dias|útil|úteis)/i) || [])[1] || 999)
+          return { i, name: r.name, texto: t.slice(0, 120), preco: Number.isFinite(preco) ? preco : null, prazo, marcado: r.checked }
+        })
+      }).catch(() => [])
+      const ent = ops.filter((o) => o.preco != null && /entrega|frete|retir|sedex|pac|transport|motoboy|correio|haytek/i.test(o.texto + ' ' + o.name))
+      anota('haytek opções de entrega: ' + JSON.stringify(ent.length ? ent : ops).slice(0, 1500))
+      if (!ent.length) return null
+      const gratis = ent.filter((o) => o.preco === 0).sort((a, b) => a.prazo - b.prazo)
+      let best = gratis[0]
+      if (!best) { const ord = [...ent].sort((a, b) => a.preco - b.preco); best = ord[0]; const quase = ord.filter((o) => o.preco - ord[0].preco <= 5).sort((a, b) => a.prazo - b.prazo); if (quase[0]) best = quase[0] }
+      await page.evaluate((i) => { const r = [...document.querySelectorAll('input[type=radio]')].filter((r) => r.offsetParent || r.closest('label')?.offsetParent)[i]; (r.closest('label') || r).click() }, best.i).catch(() => {})
+      anota(`haytek entrega escolhida: ${best.texto} (R$ ${best.preco} · ${best.prazo} dias)`); await page.waitForTimeout(1500)
+      return best
+    }
+    for (let etapa = 1; etapa <= 4; etapa++) {
+      await haytekRetrato('etapa ' + etapa)
+      await escolherEntrega()
+      { const v = H.pagamento || '30 DIAS FATURADO'
         const r = await page.evaluate((v) => {
           const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
           const el = [...document.querySelectorAll('label,[role=radio],[role=option],li')].filter((e) => e.offsetParent && n(e.innerText).includes(n(v)) && (e.innerText || '').length < 160)
           const alvo = el[0]; if (!alvo) return ''
-          const inp = alvo.querySelector('input[type=radio],input[type=checkbox]'); (inp || alvo).click()
-          return 'marquei "' + alvo.innerText.replace(/\s+/g, ' ').slice(0, 80) + '"' + (inp ? ' · ' + inp.checked : '')
-        }, val).catch(() => '')
-        if (r) { anota(`haytek etapa ${etapa} ${r2}: ${r}`); await page.waitForTimeout(1500) }
-      }
+          const inp = alvo.querySelector('input[type=radio],input[type=checkbox]'); (inp || alvo).click(); return 'marquei "' + alvo.innerText.replace(/\s+/g, ' ').slice(0, 80) + '"'
+        }, v).catch(() => '')
+        if (r) { anota(`haytek etapa ${etapa} pagamento: ${r}`); await page.waitForTimeout(1500) } }
       await foto('Haytek · etapa ' + etapa)
-    }
-    // frete e pagamento pela regra (Entrega Haytek · 30 dias faturado): marca o que achar com esse nome
-    for (const [rot, val] of [['frete', H.frete || 'Entrega Haytek'], ['pagamento', H.pagamento || '30 DIAS FATURADO']]) {
-      const r = await page.evaluate((v) => {
-        const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
-        const el = [...document.querySelectorAll('label,button,[role=radio],[role=option],li,div')].filter((e) => e.offsetParent && n(e.innerText).startsWith(n(v)) && (e.innerText || '').length < 120)
-        const alvo = el[el.length - 1]; if (!alvo) return 'não achei'
-        const inp = alvo.querySelector('input[type=radio],input[type=checkbox]') || alvo.closest('label')?.querySelector('input'); (inp || alvo).click()
-        return 'marquei "' + alvo.innerText.replace(/\s+/g, ' ').slice(0, 60) + '"' + (inp ? ' · ' + inp.checked : '')
-      }, val).catch((x) => 'erro ' + x.message)
-      anota(`haytek ${rot} (${val}): ${r}`); await page.waitForTimeout(1500)
+      const botoes = await page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.offsetParent).map((b) => (b.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean)).catch(() => [])
+      anota(`haytek etapa ${etapa} botões: ${JSON.stringify(botoes.slice(-12))}`)
+      const prox = page.locator('button').filter({ hasText: /^\s*(Ir para|Continuar|Próximo|Proximo|Avançar|Avancar|Seguir)/i }).filter({ hasNotText: /finaliz|concluir|fechar|enviar|confirmar pedido|cancelar|entrega$/i }).last()
+      const temProx = (await prox.count()) && await prox.isVisible().catch(() => false)
+      if (!temProx) { anota(`haytek etapa ${etapa}: PAREI AQUI — só sobra o botão de fechar o pedido (não cliquei)`); break }
+      const rot = (await prox.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+      await prox.click().catch(() => {}); await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(3000)
+      anota(`haytek etapa ${etapa}: cliquei "${rot}"`)
     }
     await foto('Haytek · 7 carrinho com frete e pagamento')
     const fim = await page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.offsetParent).map((b) => (b.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(-15)).catch(() => [])
