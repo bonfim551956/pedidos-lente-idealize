@@ -847,8 +847,9 @@ async function haytekLimparCarrinho() {
     for (let i = 0; i < 25; i++) { if (await page.getByText(/Carrinho/).count()) break; await page.waitForTimeout(1000) }
     await page.waitForTimeout(3000)
     for (let k = 0; k < 6; k++) {
-      const exc = page.getByRole('button', { name: /^\s*Excluir\s*$/i }).first()
-      if (!(await exc.count()) || !(await exc.isVisible().catch(() => false))) break
+      const exc = page.locator('button, a, [role=button]').filter({ hasText: /^\s*Excluir\s*$/i }).first()
+      if (!(await exc.count())) { anota('haytek limpar: botão Excluir não encontrado'); break }
+      await exc.scrollIntoViewIfNeeded().catch(() => {})
       await exc.click(); await page.waitForTimeout(1500)
       const dlg = await page.evaluate(() => { const d = document.querySelector('.ReactModal__Content, [role=dialog]'); return d ? d.innerText.replace(/\s+/g, ' ').slice(0, 300) : '' }).catch(() => '')
       anota('haytek limpar: janela depois de Excluir: ' + dlg)
