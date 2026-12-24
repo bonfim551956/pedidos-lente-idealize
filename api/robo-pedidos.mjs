@@ -11,7 +11,8 @@ import chromiumBin from '@sparticuz/chromium'
 // a Vercel roda em Amazon Linux 2023: avisa o pacote do Chromium para extrair as bibliotecas desse sistema
 process.env.AWS_LAMBDA_JS_RUNTIME ||= 'nodejs22.x'
 
-const { BRASLAB_LOGIN, BRASLAB_SENHA } = process.env
+const { BRASLAB_LOGIN, BRASLAB_SENHA, HAYTEK_EMAIL, HAYTEK_SENHA } = process.env
+const HAYTEK = 'https://www.haytek.com.br'
 const ADM_URL = 'https://xxmrdadnchxdsfinvzsp.supabase.co'
 const ADM_CHAVE = process.env.ADM_CHAVE || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh4bXJkYWRuY2h4ZHNmaW52enNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM0MzI2NDgsImV4cCI6MjA5OTAwODY0OH0.vq3SGXJjmqJ68rcl-nplayx4L_xhy7VMtOAkbvlsep8'
 const BRASLAB = 'https://web.braslaboptical.com.br'
@@ -53,6 +54,7 @@ const PERIGO = /(enviar|gravar|salvar|finaliz|confirmar|incluirpedido|novopedido
 let modoEnvio = false
 let liberaCarrinho = false
 let pusNoCarrinho = false
+let soLeitura = false     // mapa da Haytek: nada além de GET (e o login) sai do navegador
 let lentePedida = null   // tipo e lente que o robô realmente pediu (gravados no pedido para a tela mostrar)
 
 async function abrir() {
@@ -67,6 +69,7 @@ async function abrir() {
     let caminho = ''; try { caminho = new URL(req.url()).pathname } catch {}
     if (m !== 'GET') {
       rede.push(`${m} ${caminho}`)
+      if (soLeitura && !/login|auth|signin|entrar|session|token/i.test(caminho)) { bloqueadas.push(`${m} ${caminho}`); return route.abort() }
       // no modo TESTE nada que pareça gravar pedido sai do navegador
       if (!modoEnvio && PERIGO.test(caminho) && !/auth|login/i.test(caminho)) {
         // teste das prontas: deixa mexer no carrinho (pôr e tirar), mas nunca finalizar pedido
@@ -570,6 +573,68 @@ async function guardarServicos(produto) {
   await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify([{ chave: 'servicos_catalogo', valor: { atualizado: new Date().toISOString(), todos, por_produto: porProduto }, descricao: 'Serviços/tratamentos da Braslab lidos pelo robô (para o pedido especial)', atualizado_por: 'ROBÔ' }]) })
   anota(`catálogo de serviços: ${lista.length} serviços guardados`)
+}
+
+// ---------- HAYTEK · mapa do portal (só leitura, aprovado pelo Diego em 24/12/2026) ----------
+// Entra, escolhe a empresa, anota menus, links e campos da tela de pedido e tira prints. Nada é enviado.
+async function haytekEntrar() {
+  if (!HAYTEK_EMAIL || !HAYTEK_SENHA) throw new Error('Login da Haytek não configurado na Vercel (HAYTEK_EMAIL/HAYTEK_SENHA).')
+  await page.goto(`${HAYTEK}/admin/dashboard`, { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(2500)
+  if (new URL(page.url()).pathname.startsWith('/admin') && await page.getByText('Trocar empresa').first().isVisible().catch(() => false)) return
+  await page.goto(`${HAYTEK}/`, { waitUntil: 'domcontentloaded' })
+  const email = page.locator('input[type="email"], input[name*="mail" i], input[placeholder*="mail" i]').first()
+  if (!(await email.waitFor({ timeout: 20000 }).then(() => true).catch(() => false))) throw new Error('Tela de login da Haytek diferente do esperado.')
+  await email.fill(HAYTEK_EMAIL)
+  await page.locator('input[type="password"]').first().fill(HAYTEK_SENHA)
+  await page.getByRole('button', { name: /^Entrar$/ }).first().click()
+  const ok = await page.waitForURL((u) => u.pathname.startsWith('/admin'), { timeout: TEMPO }).then(() => true).catch(() => false)
+  if (!ok) throw new Error('A Haytek recusou o login do robô.')
+  anota('haytek: entrou')
+}
+async function haytekEmpresa(empresa) {
+  await page.goto(`${HAYTEK}/admin/dashboard#modal-change-company`, { waitUntil: 'domcontentloaded' })
+  let linha = page.locator('tr', { hasText: empresa }).filter({ has: page.getByRole('button', { name: 'Selecionar' }) }).first()
+  let achou = await linha.waitFor({ timeout: 8000 }).then(() => true).catch(() => false)
+  if (!achou) { await page.getByText('Trocar empresa').first().click().catch(() => {}); achou = await linha.waitFor({ timeout: 15000 }).then(() => true).catch(() => false) }
+  if (!achou) throw new Error('Empresa ' + empresa + ' não apareceu no acesso da Haytek.')
+  await linha.getByRole('button', { name: 'Selecionar' }).click(); await page.waitForTimeout(2500)
+  anota('haytek: empresa ' + empresa + ' selecionada')
+}
+async function haytekRetrato(nome) {
+  const d = await page.evaluate(() => {
+    const vis = (e) => !!e.offsetParent
+    const rot = (e) => { const l = (e.id && document.querySelector(`label[for="${e.id}"]`)) || e.closest('label'); let t = l ? l.innerText : ''
+      if (!t) { const b = e.closest('div'); const lb = b && b.querySelector('label'); t = lb ? lb.innerText : '' }
+      return String(t || e.placeholder || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 40) }
+    const campos = [...document.querySelectorAll('input,select,textarea')].filter((e) => vis(e) && e.type !== 'hidden' && e.type !== 'password').slice(0, 80).map((e) => {
+      let x = `${e.tagName.toLowerCase()}:${e.type || ''}#${e.id || ''}[${e.name || ''}] "${rot(e)}"`
+      if (e.tagName === 'SELECT') x += ' opções(' + e.options.length + ')=' + [...e.options].slice(0, 12).map((o) => o.text.trim().slice(0, 25)).join('|')
+      return x })
+    const botoes = [...document.querySelectorAll('button,a.btn,[role=button],input[type=submit]')].filter(vis).map((b) => (b.innerText || b.value || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 40)
+    const links = [...document.querySelectorAll('a[href]')].filter(vis).map((a) => (a.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 35) + ' > ' + a.getAttribute('href')).filter((x) => !/^\s*>/.test(x)).slice(0, 80)
+    return { caminho: location.pathname + location.hash, titulo: document.title.slice(0, 60), campos, botoes, links, texto: (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 700) }
+  }).catch((x) => ({ erro: x.message }))
+  anota(`haytek ${nome}: ` + JSON.stringify(d).slice(0, 5000))
+  await foto('Haytek · ' + nome)
+  return d
+}
+async function haytekMapa(th, R) {
+  passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0
+  soLeitura = true; modoEnvio = false
+  const H = R.haytek || {}
+  await haytekEntrar()
+  await haytekEmpresa(H.empresa || 'SP3485')
+  const inicio = await haytekRetrato('início')
+  // candidatas a "fazer pedido": links do menu com pedido/novo/comprar/lente/surfaçagem (fora consulta e "meus pedidos")
+  const cand = [...new Set((inicio.links || []).map((l) => l.split(' > ')).filter(([t, h]) => h && !/^(#|javascript|mailto|tel)/i.test(h) && /(novo|fazer|realizar|comprar|solicit|lente|surfa|digital|pedido)/i.test(t + ' ' + h) && !/(meus ?pedidos|rastre|consult|sair|logout|financ|boleto|nota)/i.test(t + ' ' + h)).map(([, h]) => h))].slice(0, 4)
+  anota('haytek: telas candidatas a pedido: ' + JSON.stringify(cand))
+  for (const h of (th.urls && th.urls.length ? th.urls : cand)) {
+    await page.goto(new URL(h, HAYTEK).href, { waitUntil: 'domcontentloaded' }).catch(() => {})
+    await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {}); await page.waitForTimeout(2000)
+    await haytekRetrato(h)
+  }
+  soLeitura = false
+  return { ok: true, bloqueadas: [...new Set(bloqueadas)].slice(0, 20), rede: [...new Set(rede)].slice(0, 40) }
 }
 
 // só leitura: acha na tela tudo que fala de clip-on (campo, rótulo, opções) para mapear a regra
@@ -1100,6 +1165,17 @@ async function principal(token) {
     await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify([{ chave: 'teste_estoque_resultado', valor: { em: new Date().toISOString(), ...out, passos: [...passos], prints } }]) })
     return { status: 200, corpo: { teste_estoque: 'feito' } }
+  }
+  // mapa da Haytek (Claude liga em robo_regras.teste_haytek = { modo: 'mapa', urls? }): só lê, nada é enviado
+  if (R.teste_haytek && R.teste_haytek.modo) {
+    const th = R.teste_haytek
+    await adm('robo_regras?chave=eq.teste_haytek', { method: 'PATCH', body: JSON.stringify({ valor: {} }) })
+    await abrir()
+    let out
+    try { out = await haytekMapa(th, R) } catch (e) { await foto('Haytek · erro'); out = { erro: String(e.message).slice(0, 300), bloqueadas: [...new Set(bloqueadas)] } } finally { soLeitura = false }
+    await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ chave: 'teste_haytek_resultado', valor: { em: new Date().toISOString(), ...out, passos: [...passos], prints } }]) })
+    return { status: 200, corpo: { teste_haytek: 'feito' } }
   }
   // teste de preço (Cadastros/Claude liga em robo_regras.teste_preco = {os, produtos}): só lê valores, não envia nada
   if (R.teste_preco && R.teste_preco.os) {
