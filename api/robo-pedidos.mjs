@@ -610,6 +610,9 @@ async function haytekEmpresa(empresa) {
   anota('haytek: empresa ' + empresa + ' selecionada')
 }
 async function haytekRetrato(nome) {
+  // a Haytek é um site de uma página só: espera o conteúdo aparecer (até 25 s)
+  for (let i = 0; i < 25; i++) { const n = await page.evaluate(() => (document.body?.innerText || '').trim().length).catch(() => 0); if (n > 150) break; await page.waitForTimeout(1000) }
+  await page.waitForTimeout(1500)
   const d = await page.evaluate(() => {
     const vis = (e) => !!e.offsetParent
     const rot = (e) => { const l = (e.id && document.querySelector(`label[for="${e.id}"]`)) || e.closest('label'); let t = l ? l.innerText : ''
@@ -620,7 +623,7 @@ async function haytekRetrato(nome) {
       if (e.tagName === 'SELECT') x += ' opções(' + e.options.length + ')=' + [...e.options].slice(0, 12).map((o) => o.text.trim().slice(0, 25)).join('|')
       return x })
     const botoes = [...document.querySelectorAll('button,a.btn,[role=button],input[type=submit]')].filter(vis).map((b) => (b.innerText || b.value || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 40)
-    const links = [...document.querySelectorAll('a[href]')].filter(vis).map((a) => (a.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 35) + ' > ' + a.getAttribute('href')).filter((x) => !/^\s*>/.test(x)).slice(0, 80)
+    const links = [...new Set([...document.querySelectorAll('a[href]')].map((a) => (a.innerText || a.getAttribute('title') || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 35) + ' > ' + a.getAttribute('href')))].slice(0, 120)
     return { caminho: location.pathname + location.hash, titulo: document.title.slice(0, 60), campos, botoes, links, texto: (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 700) }
   }).catch((x) => ({ erro: x.message }))
   anota(`haytek ${nome}: ` + JSON.stringify(d).slice(0, 5000))
@@ -633,9 +636,10 @@ async function haytekMapa(th, R) {
   const H = R.haytek || {}
   await haytekEntrar()
   await haytekEmpresa(H.empresa || 'SP3485')
+  await page.goto(`${HAYTEK}/admin/dashboard`, { waitUntil: 'domcontentloaded' }).catch(() => {}); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
   const inicio = await haytekRetrato('início')
   // candidatas a "fazer pedido": links do menu com pedido/novo/comprar/lente/surfaçagem (fora consulta e "meus pedidos")
-  const cand = [...new Set((inicio.links || []).map((l) => l.split(' > ')).filter(([t, h]) => h && !/^(#|javascript|mailto|tel)/i.test(h) && /(novo|fazer|realizar|comprar|solicit|lente|surfa|digital|pedido)/i.test(t + ' ' + h) && !/(meus ?pedidos|rastre|consult|sair|logout|financ|boleto|nota)/i.test(t + ' ' + h)).map(([, h]) => h))].slice(0, 4)
+  const cand = [...new Set((inicio.links || []).map((l) => l.split(' > ')).filter(([t, h]) => h && !/^(#|javascript|mailto|tel)/i.test(h) && /(novo|nova|fazer|realizar|comprar|solicit|lente|surfa|digital|pedido|produto|catalog|loja)/i.test(t + ' ' + h) && !/(meus ?pedidos|rastre|consult|sair|logout|financ|boleto|nota|whats|instagram|facebook|youtube)/i.test(t + ' ' + h)).map(([, h]) => h))].slice(0, 5)
   anota('haytek: telas candidatas a pedido: ' + JSON.stringify(cand))
   for (const h of (th.urls && th.urls.length ? th.urls : cand)) {
     await page.goto(new URL(h, HAYTEK).href, { waitUntil: 'domcontentloaded' }).catch(() => {})
