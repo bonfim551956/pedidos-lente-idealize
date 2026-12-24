@@ -341,7 +341,11 @@ async function fazerProntaTeste(p, R, regra) {
   const abrirProduto = async (produto) => {
     if (aberto === produto) return
     if (aberto) {   // outro produto já aberto: volta para Lentes prontas e busca de novo
+      // fecha o aviso "Itens adicionados ao carrinho" e recomeça do início do portal (o carrinho fica guardado)
+      await page.getByText(/Continuar Comprando/i).first().click({ timeout: 3000 }).catch(() => {})
+      await page.goto(`${BRASLAB}/`, { waitUntil: 'domcontentloaded' }).catch(() => {}); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {})
       await abrirProntas(); await prepararProntas(multifocal ? 'MULTIFOCAL ACABADO' : 'VISÃO SIMPLES', false)
+      anota(`reabriu Lentes prontas para ${produto} (carrinho: ${await qtdCarrinho()})`)
       const b2 = page.locator('#consultaItem, input[type=search], input[placeholder*="esquis" i], input[placeholder*="usca" i], input[placeholder*="roduto" i]').first()
       if (await b2.count()) { await b2.fill(termo).catch(() => {}); await b2.press('Enter').catch(() => {}); await page.waitForTimeout(4000) }
     }
