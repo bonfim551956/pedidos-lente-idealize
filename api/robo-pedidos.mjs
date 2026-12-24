@@ -641,10 +641,19 @@ async function haytekMapa(th, R) {
   // candidatas a "fazer pedido": links do menu com pedido/novo/comprar/lente/surfaçagem (fora consulta e "meus pedidos")
   const cand = [...new Set((inicio.links || []).map((l) => l.split(' > ')).filter(([t, h]) => h && !/^(#|javascript|mailto|tel)/i.test(h) && /(novo|nova|fazer|realizar|comprar|solicit|lente|surfa|digital|pedido|produto|catalog|loja)/i.test(t + ' ' + h) && !/(meus ?pedidos|rastre|consult|sair|logout|financ|boleto|nota|whats|instagram|facebook|youtube)/i.test(t + ' ' + h)).map(([, h]) => h))].slice(0, 5)
   anota('haytek: telas candidatas a pedido: ' + JSON.stringify(cand))
-  for (const h of (th.urls && th.urls.length ? th.urls : cand)) {
+  for (const h of (th.urls ? th.urls : cand)) {
     await page.goto(new URL(h, HAYTEK).href, { waitUntil: 'domcontentloaded' }).catch(() => {})
     await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {}); await page.waitForTimeout(2000)
     await haytekRetrato(h)
+  }
+  // botões a clicar em sequência (ex.: ['Surfaçado']), com retrato depois de cada um — telas que abrem sem endereço próprio
+  for (const t of (th.clicar || [])) {
+    const alvo = page.getByRole('button', { name: new RegExp('^\\s*' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$', 'i') }).first()
+    const alt = page.getByText(t, { exact: true }).first()
+    const ok = await alvo.click({ timeout: 8000 }).then(() => 'botão').catch(() => alt.click({ timeout: 5000 }).then(() => 'texto').catch((x) => 'não cliquei: ' + String(x.message).slice(0, 60)))
+    anota(`haytek: clicou "${t}" (${ok})`)
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(2500)
+    await haytekRetrato('depois de ' + t)
   }
   soLeitura = false
   return { ok: true, bloqueadas: [...new Set(bloqueadas)].slice(0, 20), rede: [...new Set(rede)].slice(0, 60) }
