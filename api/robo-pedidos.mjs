@@ -74,6 +74,12 @@ async function abrir() {
         // Haytek usa GraphQL: deixa passar consultas (query) e só as mutações de login/empresa; qualquer outra mutação é barrada
         const corpo = String(req.postData() || '')
         const muts = [...corpo.matchAll(/mutation\s*([A-Za-z0-9_]*)[^{]*\{\s*([A-Za-z0-9_]+)/g)].map((x) => (x[1] || '') + ':' + x[2])
+        // a Haytek faz tudo como "query" (até pôr no carrinho): olha também o nome de cada operação
+        const nomesOp = [...corpo.matchAll(/(?:query|mutation)\s+([A-Za-z0-9_]+)/g)].map((x) => x[1]).concat([...corpo.matchAll(/"operationName"\s*:\s*"([^"]+)"/g)].map((x) => x[1]))
+        const LEITURA = /^(User|numbersHome|loginJwt|config|Address|newCart|ConfigProduct|ProductPriceWithOptions|FreightGatewayV2|checkoutPrice|CheckoutCondition|GetOrderHistory|GetOrderStatusDetail|Get[A-Z]\w*|List\w*)$/
+        const MEXE_CARR = /cart|carrinho/i
+        const perigoso = nomesOp.find((n) => !LEITURA.test(n) && (/order|pedido|finaliz|checkout|place|confirm|submit|purchase|compra|empenh|pay|pagar/i.test(n) || (!haytekCarrinho && MEXE_CARR.test(n))))
+        if (/graphql/i.test(caminho) && perigoso) { bloqueadas.push(`${m} ${caminho} ${perigoso}`); return route.abort() }
         const FECHA = /order|pedido|finaliz|checkout|place|confirm|submit|purchase|compra|empenh/i
         const CARR = /cart|carrinho|frete|shipping|deliver|entrega|payment|pagamento|address|endereco|coupon|cupom|remove|item/i
         const okMut = (x) => /login|logon|auth|token|refresh|session|company|empresa|switch|select|seleciona/i.test(x) || (haytekCarrinho && CARR.test(x) && !FECHA.test(x))
@@ -815,6 +821,26 @@ async function haytekCarrinhoTeste(p, R) {
       await page.locator('header button, [class*="cart" i], a[href*="carrinho"]').last().click().catch(() => {}); await page.waitForTimeout(3000)
     }
     const c1 = await haytekRetrato('carrinho')
+    // avança pelas etapas (entrega, pagamento…) sem nunca clicar em finalizar/confirmar pedido
+    for (let etapa = 1; etapa <= 3; etapa++) {
+      const prox = page.locator('button').filter({ hasText: /^\s*(Ir para|Continuar|Próximo|Avançar|Seguir)/i }).filter({ hasNotText: /finaliz|confirmar|concluir|fechar|enviar pedido|cancelar/i }).last()
+      if (!(await prox.count()) || !(await prox.isVisible().catch(() => false))) { anota('haytek etapa ' + etapa + ': sem botão para avançar'); break }
+      const rot = (await prox.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+      await prox.click().catch(() => {}); await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(3000)
+      anota(`haytek etapa ${etapa}: cliquei "${rot}"`)
+      await haytekRetrato('etapa ' + etapa + ' (' + rot + ')')
+      for (const [r2, val] of [['frete', H.frete || 'Entrega Haytek'], ['pagamento', H.pagamento || '30 DIAS FATURADO']]) {
+        const r = await page.evaluate((v) => {
+          const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
+          const el = [...document.querySelectorAll('label,[role=radio],[role=option],li')].filter((e) => e.offsetParent && n(e.innerText).includes(n(v)) && (e.innerText || '').length < 160)
+          const alvo = el[0]; if (!alvo) return ''
+          const inp = alvo.querySelector('input[type=radio],input[type=checkbox]'); (inp || alvo).click()
+          return 'marquei "' + alvo.innerText.replace(/\s+/g, ' ').slice(0, 80) + '"' + (inp ? ' · ' + inp.checked : '')
+        }, val).catch(() => '')
+        if (r) { anota(`haytek etapa ${etapa} ${r2}: ${r}`); await page.waitForTimeout(1500) }
+      }
+      await foto('Haytek · etapa ' + etapa)
+    }
     // frete e pagamento pela regra (Entrega Haytek · 30 dias faturado): marca o que achar com esse nome
     for (const [rot, val] of [['frete', H.frete || 'Entrega Haytek'], ['pagamento', H.pagamento || '30 DIAS FATURADO']]) {
       const r = await page.evaluate((v) => {
