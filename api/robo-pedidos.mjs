@@ -376,6 +376,7 @@ async function fazerProntaTeste(p, R, regra) {
     if (!campoAd) throw new Error('Tela do multifocal acabado sem campo de adição reconhecido — o robô não pediu. Mostre ao Claude para mapear.')
     campoEsfMf = await page.evaluate(() => {
       if (document.getElementById('PedidoAtacado_Esferico')) return '#PedidoAtacado_Esferico'
+      if (document.getElementById('Grau')) return '#Grau'   // tela /mapaunico do multifocal acabado: campo "Grau" (longe)
       const l = [...document.querySelectorAll('label,p,span,div,strong')].find((x) => x.childElementCount === 0 && /^\s*(esf[eé]rico|longe|grau( de)? longe|l\/g|esf\.?)\s*$/i.test(x.textContent))
       const box = l && (l.closest('div')?.parentElement || l.parentElement)
       const i = (l && l.htmlFor && document.getElementById(l.htmlFor)) || (box && box.querySelector('input,select'))
