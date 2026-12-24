@@ -700,6 +700,7 @@ function haytekDecisao(p, R) {
 async function haytekPreencher(p, R) {
   const d = haytekDecisao(p, R)
   anota('haytek decisão: ' + JSON.stringify(d))
+  if (p._haytekEspecial && !d.vai) Object.assign(d, { vai: true, acao: 'PEDIR', minimo: 0, valor: Number(p.valor_venda || 0), linha: (R.haytek || {}).linha, material: '(especial)', modelo: ((R.haytek || {}).modelos || {})[String(p.arm_modelo || '')] })
   if (!d.vai) throw new Error('Este pedido não se encaixa na regra da Haytek (multifocal com adição abaixo de 1,00 ou acima de 3,00).')
   if (d.acao === 'ESCOLHER' && !p._haytekEspecial) throw new Error('HAYTEK: a lente não é 1.56 comum (com antirreflexo ou incolor) — escolha a lente e o tratamento da Haytek no PEDIDO ESPECIAL. Nada foi pedido.')
   if (d.acao === 'NAO_PEDIR') throw new Error(`VENDA ABAIXO DE R$ ${d.minimo.toFixed(2).replace('.', ',')} — NÃO PEDIR NA HAYTEK (venda R$ ${d.valor.toFixed(2).replace('.', ',')}).`)
@@ -838,26 +839,7 @@ async function haytekCarrinhoTeste(p, R) {
     anota('haytek janela: ' + txtJan.slice(0, 200))
     if (/fechando apenas o pedido/i.test(txtJan)) { await jan.locator('button').filter({ hasText: /^\s*Confirmar\s*$/i }).first().click().catch(() => {}); anota('haytek: confirmei "fechando apenas o pedido Surfaçado" (vai para a entrega)') }
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(3000)
-    const escolherEntrega = async () => {
-      const ops = await page.evaluate(() => {
-        const n = (s) => String(s || '').replace(/\s+/g, ' ').trim()
-        return [...document.querySelectorAll('input[type=radio]')].filter((r) => r.offsetParent || r.closest('label')?.offsetParent).map((r, i) => {
-          const box = r.closest('label') || r.closest('li') || r.closest('div') || r.parentElement
-          const t = n(box?.innerText); const preco = /gr[aá]tis/i.test(t) ? 0 : Number(((t.match(/R\$\s*([\d.]+,\d{2})/) || [])[1] || '').replace(/\./g, '').replace(',', '.'))
-          const prazo = Number((t.match(/(\d+)\s*(dia|dias|útil|úteis)/i) || [])[1] || 999)
-          return { i, name: r.name, texto: t.slice(0, 120), preco: Number.isFinite(preco) ? preco : null, prazo, marcado: r.checked }
-        })
-      }).catch(() => [])
-      const ent = ops.filter((o) => o.preco != null && /entrega|frete|retir|sedex|pac|transport|motoboy|correio|haytek/i.test(o.texto + ' ' + o.name))
-      anota('haytek opções de entrega: ' + JSON.stringify(ent.length ? ent : ops).slice(0, 1500))
-      if (!ent.length) return null
-      const gratis = ent.filter((o) => o.preco === 0).sort((a, b) => a.prazo - b.prazo)
-      let best = gratis[0]
-      if (!best) { const ord = [...ent].sort((a, b) => a.preco - b.preco); best = ord[0]; const quase = ord.filter((o) => o.preco - ord[0].preco <= 5).sort((a, b) => a.prazo - b.prazo); if (quase[0]) best = quase[0] }
-      await page.evaluate((i) => { const r = [...document.querySelectorAll('input[type=radio]')].filter((r) => r.offsetParent || r.closest('label')?.offsetParent)[i]; (r.closest('label') || r).click() }, best.i).catch(() => {})
-      anota(`haytek entrega escolhida: ${best.texto} (R$ ${best.preco} · ${best.prazo} dias)`); await page.waitForTimeout(1500)
-      return best
-    }
+    const escolherEntrega = () => haytekEscolherFrete()
     for (let etapa = 1; etapa <= 4; etapa++) {
       await haytekRetrato('etapa ' + etapa)
       await escolherEntrega()
@@ -890,6 +872,141 @@ async function haytekCarrinhoTeste(p, R) {
     anota('haytek carrinho depois do teste: ' + JSON.stringify(lim))
     haytekCarrinho = false
   }
+}
+
+// FRETE da Haytek: grátis (a de menor prazo, se houver mais de uma); senão a mais barata;
+// se outra custa até R$ 5 a mais e chega antes, fica com a que chega antes (Diego, 24/12/2026)
+async function haytekEscolherFrete() {
+  const ops = await page.evaluate(() => {
+    const n = (s) => String(s || '').replace(/\s+/g, ' ').trim()
+    const vis = [...document.querySelectorAll('input[type=radio]')].filter((r) => r.offsetParent || r.closest('label')?.offsetParent)
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0)
+    return vis.map((r, i) => {
+      if (!r.name || /condition|treatment|corredor|frame|color/i.test(r.name)) return null
+      let row = r.parentElement, t = ''
+      for (let k = 0; k < 6 && row; k++, row = row.parentElement) { t = n(row.innerText); if (/gr[aá]tis|R\$\s*\d/i.test(t)) break }
+      if (!/gr[aá]tis|R\$\s*\d/i.test(t) || t.length > 220) return { i, name: r.name, texto: t.slice(0, 80), preco: null }
+      const preco = /gr[aá]tis/i.test(t) ? 0 : Number(((t.match(/R\$\s*([\d.]+,\d{2})/) || [])[1] || '').replace(/\./g, '').replace(',', '.'))
+      const dt = t.match(/(\d{2})\/(\d{2})\/(\d{4})/)
+      const prazo = dt ? Math.round((new Date(+dt[3], +dt[2] - 1, +dt[1]) - hoje) / 864e5) : 999
+      return { i, name: r.name, texto: t.slice(0, 120), preco: Number.isFinite(preco) ? preco : null, prazo, marcado: r.checked }
+    }).filter(Boolean)
+  }).catch(() => [])
+  const ent = ops.filter((o) => o.preco != null)
+  anota('haytek opções de frete: ' + JSON.stringify(ops).slice(0, 1500))
+  if (!ent.length) return null
+  const ord = [...ent].sort((a, b) => a.preco - b.preco || a.prazo - b.prazo)
+  let best = ord[0]
+  const quase = ord.filter((o) => o.preco - ord[0].preco <= 5 && o.prazo < best.prazo).sort((a, b) => a.prazo - b.prazo || a.preco - b.preco)
+  if (ord[0].preco > 0 && quase[0]) best = quase[0]
+  else if (ord[0].preco === 0) best = ord.filter((o) => o.preco === 0).sort((a, b) => a.prazo - b.prazo)[0]
+  await page.evaluate((i) => { const r = [...document.querySelectorAll('input[type=radio]')].filter((r) => r.offsetParent || r.closest('label')?.offsetParent)[i]; (r.closest('label') || r).click() }, best.i).catch(() => {})
+  await page.waitForTimeout(1500)
+  const ok = await page.evaluate((i) => [...document.querySelectorAll('input[type=radio]')].filter((r) => r.offsetParent || r.closest('label')?.offsetParent)[i]?.checked, best.i).catch(() => false)
+  anota(`haytek frete escolhido: ${best.texto} (R$ ${best.preco} · ${best.prazo} dias) · marcado ${ok}`)
+  return { ...best, marcado: ok }
+}
+
+async function haytekPagamento(v) {
+  const r = await page.evaluate((v) => {
+    const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
+    const rs = [...document.querySelectorAll('input[type=radio][name=condition]')]
+    const alvo = rs.find((r) => n((r.closest('label') || r.parentElement).innerText).includes(n(v)))
+    if (!alvo) return { ok: false, ops: rs.map((r) => n((r.closest('label') || r.parentElement).innerText).slice(0, 40)) }
+    if (!alvo.checked) (alvo.closest('label') || alvo).click()
+    return { ok: true }
+  }, v).catch((e) => ({ ok: false, erro: e.message }))
+  await page.waitForTimeout(1200)
+  const marcado = await page.evaluate((v) => { const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(); const r = [...document.querySelectorAll('input[type=radio][name=condition]')].find((r) => r.checked); return r ? n((r.closest('label') || r.parentElement).innerText).includes(n(v)) : false }, v).catch(() => false)
+  anota(`haytek pagamento "${v}": ${JSON.stringify(r)} · marcado ${marcado}`)
+  return marcado
+}
+
+// ENVIO DE VERDADE na Haytek (liberado pelo Diego em 24/12/2026): preenche, põe no carrinho, entrega + pagamento, Finalizar pedido
+async function haytekEnviar(p, R) {
+  const H = R.haytek || {}
+  const oc = String(p.oc || p.os)
+  await haytekEntrar(); await haytekEmpresa(H.empresa || 'SP3485')
+  // 1) já existe pedido com esta OS em "Meus Pedidos"? então não faz outro
+  await page.goto(`${HAYTEK}/admin/meuspedidos`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+  for (let i = 0; i < 20; i++) { if (/Meus Pedidos/i.test(await page.evaluate(() => document.body.innerText).catch(() => ''))) break; await page.waitForTimeout(1000) }
+  await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(2500)
+  const mp = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ')).catch(() => '')
+  const reOS = new RegExp('(OS|O\\.S\\.|Sua OS|N[ºo°s]* do pedido)[:\\s]*' + oc.replace(/[-]/g, '\\-') + '(?![\\d-])', 'i')
+  if (reOS.test(mp)) { await foto('Haytek · já existe'); throw new Error(`HAYTEK: já aparece pedido com a OS ${oc} em "Meus Pedidos" da Haytek — confira antes. Nada foi pedido de novo.`) }
+  anota('haytek meus pedidos: nenhum com a OS ' + oc)
+  // 2) carrinho tem que estar vazio antes (para não fechar junto algo esquecido)
+  const lim0 = await haytekLimparCarrinho()
+  if (!lim0.carrinho_vazio) throw new Error('HAYTEK: o carrinho da Haytek tem itens que o robô não conseguiu tirar — esvazie à mão. Nada foi pedido.')
+  // 3) preenche o produto (mesmo preenchimento conferido nos testes)
+  const pr = await haytekPreencher(p, R)
+  const d = pr.decisao
+  const add = page.getByRole('button', { name: /Adicionar ao Carrinho/i }).first()
+  await add.click({ timeout: 10000 })
+  await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(3000)
+  await page.goto(`${HAYTEK}/admin/carrinho`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+  for (let i = 0; i < 20; i++) { if (await page.locator('button').filter({ hasText: /^\s*Ir para entrega\s*$/i }).count()) break; await page.waitForTimeout(1000) }
+  await page.waitForTimeout(1500)
+  const carr = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ')).catch(() => '')
+  const nItens = (carr.match(/OS:\s*[\w-]+/g) || [])
+  await foto('Haytek · carrinho')
+  if (nItens.length !== 1 || !new RegExp('OS:\\s*' + oc + '\\b').test(carr)) { await haytekLimparCarrinho().catch(() => {}); throw new Error(`HAYTEK: carrinho com ${nItens.length} itens (${nItens.join(', ')}) em vez de só a OS ${oc} — parei e limpei. Nada foi pedido.`) }
+  anota('haytek carrinho: 1 item, ' + nItens[0])
+  // 4) Ir para entrega → janela "fechando apenas o pedido Surfaçado" → Confirmar (só leva à tela de frete e pagamento)
+  await page.locator('button').filter({ hasText: /^\s*Ir para entrega\s*$/i }).first().click()
+  await page.waitForTimeout(1500)
+  const jan = page.locator('.ReactModal__Content, [role=dialog]').first()
+  const txtJan = (await jan.innerText().catch(() => '')).replace(/\s+/g, ' ')
+  if (/fechando apenas o pedido/i.test(txtJan)) await jan.locator('button').filter({ hasText: /^\s*Confirmar\s*$/i }).first().click()
+  else if (txtJan) anota('haytek janela inesperada: ' + txtJan.slice(0, 200))
+  for (let i = 0; i < 25; i++) { if (/checkout/i.test(page.url()) && await page.locator('input[name=condition]').count()) break; await page.waitForTimeout(1000) }
+  await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(2500)
+  if (!/checkout/i.test(page.url())) throw new Error('HAYTEK: a tela de frete e pagamento não abriu (' + page.url() + '). O item ficou no carrinho da Haytek; nada foi pedido.')
+  // 5) frete + pagamento + nº do pedido (OS)
+  const fr = await haytekEscolherFrete()
+  if (!fr || !fr.marcado) throw new Error('HAYTEK: não consegui escolher o frete. O item ficou no carrinho da Haytek; nada foi pedido.')
+  if (fr.preco > 30) throw new Error(`HAYTEK: frete mais barato custa R$ ${fr.preco} (acima de R$ 30) — confira. O item ficou no carrinho; nada foi pedido.`)
+  const pag = H.pagamento || '30 DIAS FATURADO'
+  if (!(await haytekPagamento(pag))) throw new Error(`HAYTEK: não achei o pagamento "${pag}". O item ficou no carrinho da Haytek; nada foi pedido.`)
+  const np = page.locator('input[name=numPed]').first()
+  if (await np.count()) { await np.fill(oc); anota('haytek nº do pedido: ' + (await np.inputValue().catch(() => ''))) }
+  const resumo = await page.evaluate(() => { const r = [...document.querySelectorAll('div,section,aside')].find((e) => /^\s*Resumo/.test(e.innerText || '') && (e.innerText || '').length < 500); return r ? r.innerText.replace(/\s+/g, ' ') : '' }).catch(() => '')
+  anota('haytek resumo do fechamento: ' + resumo)
+  await foto('Haytek · 8 frete e pagamento (antes de finalizar)')
+  if (!modoEnvio) { await haytekLimparCarrinho().catch(() => {}); return { situacao: 'SIMULADO', relatorio: { passos: [...passos], decisao: d, frete: fr } } }
+  // 6) FINALIZAR — guarda as respostas da Haytek para achar o número
+  const respostas = []
+  const ouvir = async (res) => { try { if (/graphql/i.test(res.url()) && res.request().method() === 'POST') { const b = await res.text(); if (/order|pedido|numero|number|protocol/i.test(b)) respostas.push(b.slice(0, 1500)) } } catch {} }
+  page.on('response', ouvir)
+  const urlAntes = page.url()
+  await page.locator('button').filter({ hasText: /^\s*Finalizar pedido\s*$/i }).first().click()
+  anota('haytek: cliquei FINALIZAR PEDIDO')
+  // pode abrir uma confirmação final
+  await page.waitForTimeout(2500)
+  const jan2 = page.locator('.ReactModal__Content, [role=dialog]').first()
+  const t2 = (await jan2.innerText().catch(() => '')).replace(/\s+/g, ' ')
+  if (t2) { anota('haytek janela depois de finalizar: ' + t2.slice(0, 300)); const b = jan2.locator('button').filter({ hasText: /^\s*(Confirmar|Sim|Finalizar|OK)\s*$/i }).first(); if (/confirm|deseja|certeza|finalizar/i.test(t2) && await b.count()) { await b.click(); anota('haytek: confirmei a janela final') } }
+  await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {}); await page.waitForTimeout(5000)
+  page.off('response', ouvir)
+  const txtFim = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ')).catch(() => '')
+  await foto('Haytek · 9 depois de finalizar')
+  anota('haytek depois de finalizar: ' + page.url() + ' · ' + txtFim.slice(0, 600))
+  if (respostas.length) anota('haytek respostas: ' + respostas.slice(-4).join(' || ').slice(0, 3000))
+  let numero = (txtFim.match(/pedido[^\d]{0,40}(\d{5,})/i) || [])[1] || (page.url().match(/(\d{5,})/) || [])[1] || ''
+  if (!numero) for (const b of respostas) { const m = b.match(/"(?:orderNumber|numero|numeroPedido|number|orderId|pedido|code)"\s*:\s*"?(\d{4,})/i); if (m) { numero = m[1]; break } }
+  if (!numero) {
+    // procura em Meus Pedidos a linha com a OS
+    await page.goto(`${HAYTEK}/admin/meuspedidos`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(4000)
+    const lin = await page.evaluate((oc) => { const els = [...document.querySelectorAll('tr,li,[class*=card i],[class*=row i]')].filter((e) => (e.innerText || '').length < 600 && new RegExp('\\b' + oc + '\\b').test(e.innerText)); return els.length ? els[0].innerText.replace(/\s+/g, ' ') : '' }, oc).catch(() => '')
+    anota('haytek meus pedidos depois: ' + lin.slice(0, 300))
+    await foto('Haytek · 10 meus pedidos')
+    numero = ((lin.replace(new RegExp('\\b' + oc + '\\b', 'g'), '').match(/(\d{5,})/) || [])[1]) || ''
+  }
+  const fechou = urlAntes !== page.url() || !!numero || /sucesso|realizado|obrigad|conclu/i.test(txtFim)
+  if (!fechou) { const e = new Error('HAYTEK: cliquei Finalizar mas não vi confirmação — CONFIRA em Meus Pedidos da Haytek antes de pedir de novo.'); throw e }
+  lentePedida = { braslab_tipo: 'HAYTEK · ' + (d.linha || 'Surfaçado'), braslab_produto: (p._haytekEspecial && p._haytekEspecial.produto) || `${d.sku} · ${d.material}` + ' · ' + d.tratamento }
+  return { situacao: 'ENVIADO', pedido: numero || `HAYTEK OS ${oc}`, lab: 'HAYTEK', relatorio: { passos: [...passos], decisao: d, frete: fr, aviso: numero ? '' : 'pedido fechado na Haytek, mas o número não foi lido — veja em Meus Pedidos' } }
 }
 
 // limpa o carrinho da Haytek: "Excluir" em cada item e confirma SÓ dentro da janela que abrir (nunca "Ir para entrega")
@@ -998,7 +1115,13 @@ async function fazer(p, R) {
   // PEDIDO ESPECIAL (ajustado pelo diretor na tela): pede exatamente o que foi ajustado, sem regras
   const esp = p.especial && p.especial.modo === 'AJUSTADO' ? p.especial : null
   if (esp) {
-    if (esp.lab === 'HAYTEK') throw new Error('Pedido especial na HAYTEK: o robô já preenche a Haytek, mas o envio ainda não foi liberado (falta definir o último passo, o "Confirmar"). Peça à mão por enquanto. Nada foi pedido.')
+    if (esp.lab === 'HAYTEK') {
+      if (!esp.sku) throw new Error('Pedido especial na HAYTEK sem a lente escolhida na caixa — escolha a lente da Haytek e aprove de novo. Nada foi pedido.')
+      if (Array.isArray(esp.receita) && esp.receita.length) p.receita = esp.receita
+      p._haytekEspecial = { sku: esp.sku, tratamento: esp.tratamento, produto: esp.produto }
+      anota(`PEDIDO ESPECIAL HAYTEK ajustado por ${esp.por || '?'}: ${esp.produto || esp.sku} · ${esp.tratamento || ''}`)
+      return haytekEnviar(p, R)
+    }
     anota(`PEDIDO ESPECIAL ajustado por ${esp.por || '?'}: ${esp.tipo} · ${esp.produto}${esp.servico ? ' · ' + esp.servico : ''} (sem regras)`)
     if (Array.isArray(esp.receita) && esp.receita.length) p.receita = esp.receita
     if (esp.obs) p.observacao = [p.observacao, esp.obs].filter(Boolean).join(' · ')
@@ -1018,7 +1141,7 @@ async function fazer(p, R) {
       anota('regra da Haytek: ' + JSON.stringify(hd))
       if (hd.acao === 'NAO_PEDIR') throw new Error(`VENDA ABAIXO DE R$ ${hd.minimo.toFixed(2).replace('.', ',')} — NÃO PEDIR NA HAYTEK (venda R$ ${hd.valor.toFixed(2).replace('.', ',')}). Nada foi pedido.`)
       if (hd.acao === 'ESCOLHER') throw new Error('HAYTEK: adição fora da Braslab e a lente não é 1.56 comum (com antirreflexo ou incolor) — escolha a lente e o tratamento da Haytek no PEDIDO ESPECIAL. Nada foi pedido.')
-      throw new Error(`HAYTEK: vai para ${hd.linha || 'Haytek Go!'} ${hd.material} · ${hd.tratamento}. O robô já preenche a Haytek, mas o envio ainda não foi liberado (falta definir o último passo, o "Confirmar"). Peça à mão por enquanto. Nada foi pedido.`)
+      return haytekEnviar(p, R)
     }
   }
   const pronta = esp ? null : escolherPronta(p, R)
@@ -1570,7 +1693,7 @@ async function principal(token) {
       if (out.situacao === 'ENVIADO' && out.pedido) {
         if (lentePedida && !out.jaExistia) Object.assign(corpo, lentePedida)   // a tela mostra a lente que foi pedida de fato
         Object.assign(corpo, { status: 'ENVIADO', braslab_pedido: String(out.pedido), enviado_em: agora,
-          historico: [...(p.historico || []), { em: agora, por: 'ROBÔ', acao: (out.jaExistia ? 'JÁ EXISTIA NA BRASLAB · PEDIDO ' : 'ENVIADO À BRASLAB · PEDIDO ') + out.pedido }] })
+          historico: [...(p.historico || []), { em: agora, por: 'ROBÔ', acao: (out.lab === 'HAYTEK' ? 'ENVIADO À HAYTEK · PEDIDO ' : out.jaExistia ? 'JÁ EXISTIA NA BRASLAB · PEDIDO ' : 'ENVIADO À BRASLAB · PEDIDO ') + out.pedido }] })
       }
       await patch(p.id, corpo)
       res.feitos.push(out.situacao)
