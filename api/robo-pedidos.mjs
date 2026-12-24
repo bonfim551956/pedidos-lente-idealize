@@ -719,7 +719,18 @@ async function haytekPreencher(p, R) {
   await enc('[id="frame.width"]', p.arm_mha, 'largura (MHA)')
   await enc('[id="frame.height"]', p.arm_mva, 'altura (MVA)')
   await enc('[id="frame.bridge"]', p.arm_ponte, 'ponte')
-  await enc('[id="frame.rim"]', p.arm_dma, 'aro/diagonal (DMA)')
+  // tipo de aro: lista do portal (lê as opções; escolhe pela armação da loja)
+  const rimOps = await (async () => {
+    const e = page.locator('[id="frame.rim"]').first(); if (!(await e.count())) return 'sem campo'
+    await e.click().catch(() => {}); await page.waitForTimeout(1200)
+    const ops = await page.locator('[role=option], li[role=option], [class*="option" i]').allInnerTexts().catch(() => [])
+    const lim = ops.map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 20)
+    const quer = /FIO|NYLON/i.test(String(p.arm_tipo || '')) ? /fio|nylon|semi/i : /PARAFUS|BALGRIF|3 ?PE/i.test(String(p.arm_tipo || '')) ? /parafus|sem aro|balgrif|3 pe/i : /fechad|inteir|aro fechado|acetato|total/i
+    const alvo = lim.find((x) => quer.test(x))
+    if (alvo) { await page.locator('[role=option]', { hasText: alvo }).first().click().catch(() => {}); await page.waitForTimeout(600) } else await page.keyboard.press('Escape').catch(() => {})
+    return `opções [${lim.join(' | ')}] · armação da loja ${p.arm_tipo || '?'} → ${alvo || 'NÃO ESCOLHI'} · campo "${await e.inputValue().catch(() => '?')}"`
+  })()
+  anota('haytek tipo de aro: ' + rimOps)
   const radio = async (nome, texto) => {
     const r = await page.evaluate(({ nome, texto }) => {
       const n = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
@@ -733,18 +744,31 @@ async function haytekPreencher(p, R) {
   }
   const acetato = !/METAL|FIO|NYLON|PARAFUS/i.test(String(p.arm_tipo || ''))
   await radio('frame.material', acetato ? 'Acetato' : 'Metal')
+  { const r = page.getByLabel(acetato ? 'Acetato' : 'Metal', { exact: true }).first(); if (await r.count()) await r.check({ force: true }).catch(() => {}); anota('haytek material marcado: ' + await r.isChecked().catch(() => '?')) }
   await radio('treatment', d.tratamento)
   await radio('color.enabled', 'Não')
   await radio('corredor', 'Automático')
-  // formato da armação: modelo da loja → modelo Haytek (Cadastros → Haytek)
-  const fmt = await page.evaluate((m) => {
-    const cands = [...document.querySelectorAll('[class*="frame" i] img, [class*="modelo" i] img, [class*="shape" i] img, img[alt*="armaç" i], img[alt*="model" i]')]
-    return { total: cands.length, ex: cands.slice(0, 20).map((i) => (i.alt || i.src.split('/').pop()).slice(0, 30)), pedido: m }
-  }, d.modelo || '').catch(() => ({}))
-  anota('haytek formatos de armação na tela: ' + JSON.stringify(fmt))
-  await foto('Haytek · preenchido (topo)')
-  await page.evaluate(() => scrollTo(0, document.body.scrollHeight / 2)); await page.waitForTimeout(800); await foto('Haytek · preenchido (meio)')
-  await page.evaluate(() => scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(800); await foto('Haytek · preenchido (fim)')
+  // prints de cada parte do formulário (a página rola por dentro: leva cada título até a tela)
+  const verParte = async (texto, nome) => { const t = page.getByText(texto, { exact: false }).first(); if (await t.count()) { await t.scrollIntoViewIfNeeded().catch(() => {}); await page.evaluate(() => {}).catch(() => {}); await page.waitForTimeout(700) } await foto('Haytek · ' + nome) }
+  await verParte('Dados do pedido', '1 dados do pedido e grau')
+  await verParte('Dados da armação', '2 armação')
+  // modelo aproximado: abre a lista, anota os modelos e escolhe o da regra (modelo da loja → modelo Haytek)
+  const sm = page.getByText('Selecionar Modelo', { exact: false }).first()
+  if (await sm.count()) {
+    await sm.scrollIntoViewIfNeeded().catch(() => {}); await sm.click().catch(() => {}); await page.waitForTimeout(2000)
+    const mods = await page.evaluate(() => {
+      const dlg = [...document.querySelectorAll('[role=dialog], .modal, [class*="modal" i], [class*="drawer" i]')].find((e) => e.offsetParent) || document.body
+      return { texto: (dlg.innerText || '').replace(/\s+/g, ' ').slice(0, 600), imgs: [...dlg.querySelectorAll('img')].slice(0, 30).map((i) => (i.alt || i.src.split('/').pop()).slice(0, 40)),
+        botoes: [...dlg.querySelectorAll('button,[role=button],label')].filter((b) => b.offsetParent).slice(0, 30).map((b) => (b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 30)) }
+    }).catch((x) => ({ erro: x.message }))
+    anota('haytek modelos de armação: ' + JSON.stringify(mods).slice(0, 3000) + ' · regra pede o modelo ' + (d.modelo || '?'))
+    await foto('Haytek · 3 lista de modelos')
+    await page.keyboard.press('Escape').catch(() => {})
+  } else anota('haytek: botão Selecionar Modelo não encontrado')
+  await verParte('Tratamento', '4 tratamento')
+  await verParte('Resumo', '5 resumo e valor')
+  const resumo = await page.evaluate(() => { const r = [...document.querySelectorAll('div,section,aside')].find((e) => /^\s*Resumo/.test(e.innerText || '') && (e.innerText || '').length < 400); return r ? r.innerText.replace(/\s+/g, ' ') : '' }).catch(() => '')
+  anota('haytek resumo: ' + resumo)
   await haytekRetrato('depois de preencher')
   return { situacao: 'SIMULADO', decisao: d }
 }
