@@ -198,6 +198,29 @@ dialog::backdrop{background:rgba(15,15,15,.5)}
       <div class="ovf"><table class="eq"><thead><tr><th>LENTE NORMAL (BRASLAB)</th><th style="width:170px">CILÍNDRICO ACIMA DE (±)</th><th>LENTE A PEDIR NESSE OLHO</th><th style="width:110px"></th></tr></thead><tbody id="caLinhas"></tbody></table></div>
       <div><button class="btn" type="button" id="caNova">+ NOVA REGRA DE CILÍNDRICO</button></div>
     </section>
+    <section class="card" id="hkCard">
+      <h2 style="font-size:20px">HAYTEK · MULTIFOCAL COM ADIÇÃO FORA DA BRASLAB</h2>
+      <p class="muted" style="margin:0">VAI PARA A HAYTEK SÓ MULTIFOCAL COM ADIÇÃO ABAIXO DO MÍNIMO OU ACIMA DO MÁXIMO. VENDA ABAIXO DO VALOR MÍNIMO O ROBÔ NÃO PEDE (FICA PARADO PARA O DIRETOR DECIDIR). A PARTIR DO MÍNIMO: O ROBÔ PEDE DIRETO SÓ A LENTE COMUM DOS ÍNDICES "PEDE DIRETO" (COM ANTIRREFLEXO OU INCOLOR). FOTOSSENSÍVEL, FILTRO AZUL E OUTROS ÍNDICES: O DIRETOR ESCOLHE A LENTE E O TRATAMENTO NO PEDIDO ESPECIAL.</p>
+      <div class="grid3" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">
+        <div class="fld"><label for="hkAtivo">REGRA DA HAYTEK</label><select id="hkAtivo"><option value="1">LIGADA</option><option value="0">DESLIGADA</option></select></div>
+        <div class="fld"><label for="hkAdAbaixo">ADIÇÃO ABAIXO DE</label><input id="hkAdAbaixo" inputmode="decimal"></div>
+        <div class="fld"><label for="hkAdAcima">ADIÇÃO ACIMA DE</label><input id="hkAdAcima" inputmode="decimal"></div>
+        <div class="fld"><label for="hkMin">VENDA MÍNIMA (R$)</label><input id="hkMin" inputmode="decimal"></div>
+        <div class="fld"><label for="hkDireto">ÍNDICES QUE PEDE DIRETO · SÓ LENTE COMUM (SEPARE POR ;)</label><input id="hkDireto" placeholder="1.56"></div>
+        <div class="fld"><label for="hkLinha">LINHA</label><input id="hkLinha" placeholder="HAYTEK GO!"></div>
+        <div class="fld"><label for="hkTratAR">TRATAMENTO SE TEM ANTIRREFLEXO</label><select id="hkTratAR"></select></div>
+        <div class="fld"><label for="hkTratInc">TRATAMENTO SE É INCOLOR</label><select id="hkTratInc"></select></div>
+        <div class="fld"><label for="hkFrete">ENTREGA</label><input id="hkFrete" placeholder="ENTREGA HAYTEK"></div>
+        <div class="fld"><label for="hkPag">PAGAMENTO</label><input id="hkPag" placeholder="30 DIAS FATURADO"></div>
+      </div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
+        <div class="ovf" style="flex:1 1 320px"><table class="eq"><thead><tr><th>MATERIAL DA LENTE VENDIDA</th><th style="width:150px">CÓDIGO HAYTEK</th><th style="width:100px"></th></tr></thead><tbody id="hkSkus"></tbody></table>
+          <button class="btn" type="button" id="hkSkuNovo" style="margin-top:8px">+ NOVO MATERIAL</button></div>
+        <div class="ovf" style="flex:1 1 260px"><table class="eq"><thead><tr><th>MODELO DA LOJA</th><th style="width:150px">MODELO HAYTEK (#)</th><th style="width:100px"></th></tr></thead><tbody id="hkMods"></tbody></table>
+          <button class="btn" type="button" id="hkModNovo" style="margin-top:8px">+ NOVO MODELO</button></div>
+      </div>
+      <div><button class="btn pri" type="button" id="hkSalvar">SALVAR REGRA DA HAYTEK</button> <span class="muted" id="hkQuem"></span></div>
+    </section>
     <section class="card">
       <h2 style="font-size:20px">GRAU E ARMAÇÃO</h2>
       <div class="grid3" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
@@ -274,9 +297,13 @@ const dlId=t=>'dl_'+Math.max(0,TIPOS_PRODUTO.indexOf(t));
 const CATP={};
 function catalogo(tipo){if(!tipo)return Promise.resolve();if(Array.isArray(CAT[tipo]))return Promise.resolve();
   if(!CATP[tipo])CATP[tipo]=catalogo1(tipo).finally(()=>{delete CATP[tipo];});return CATP[tipo];}
-const SERV='SERVIÇOS';
+const SERV='SERVIÇOS',HKP='HAYTEK',HKT='HAYTEK TRATAMENTO';let HK_CAT=[];const hkSku=n=>(HK_CAT.find(x=>x.nome===n)||{}).sku||'';
 async function catalogo1(tipo){
   CAT[tipo]='carregando';const nomes=[];
+  if(tipo===HKP){try{const r=await fetch(SB_URL+'/rest/v1/robo_regras?select=valor&chave=eq.haytek_catalogo',{headers:H});if(!r.ok)throw 0;
+      const v=((await r.json())[0]||{}).valor||{};HK_CAT=(v.produtos||[]);CAT[tipo]=HK_CAT.map(x=>x.nome).sort((a,b)=>a.localeCompare(b));}
+    catch(e){delete CAT[tipo];toast('NÃO FOI POSSÍVEL CARREGAR AS LENTES DA HAYTEK.');}return;}
+  if(tipo===HKT){CAT[tipo]=HAYTEK_TRAT.slice();return;}
   if(tipo===SERV){try{const r=await fetch(SB_URL+'/rest/v1/robo_regras?select=valor&chave=eq.servicos_catalogo',{headers:H});if(!r.ok)throw 0;
       const v=((await r.json())[0]||{}).valor||{};CAT[tipo]=[...new Set(Object.values(v.todos||{}))].sort((a,b)=>a.localeCompare(b));}
     catch(e){delete CAT[tipo];toast('NÃO FOI POSSÍVEL CARREGAR OS SERVIÇOS DA BRASLAB.');}return;}
@@ -291,9 +318,9 @@ async function catalogo1(tipo){
 // caixa com todas as lentes do tipo escolhido + lupa para buscar pelo nome; clicar escolhe a lente
 const LUPA='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
 function pickHTML(id,tipo,valor,dis){
-  const sv=tipo===SERV,w=sv?'SERVIÇO':'LENTE',ws=sv?'OS SERVIÇOS':'AS LENTES';
+  const sv=tipo===SERV||tipo===HKT,w=sv?(tipo===HKT?'TRATAMENTO':'SERVIÇO'):'LENTE',ws=tipo===HKT?'OS TRATAMENTOS DA HAYTEK':tipo===HKP?'AS LENTES DA HAYTEK':sv?'OS SERVIÇOS':'AS LENTES';
   return `<div class="pick" id="${id}" data-aberto="${valor||sv?'0':'1'}" ${dis?'aria-disabled="true"':''}><button type="button" class="pickAtual" id="${id}Atual" aria-expanded="false"><b id="${id}Nome">${esc(valor||(sv?'SEM SERVIÇO':''))}</b><span>${sv?'ESCOLHER':'TROCAR'} ${w}</span></button><div class="pickCorpo"><div class="busca">${LUPA}<input id="${id}Busca" type="search" placeholder="${tipo?'BUSCAR PELO NOME D'+(sv?'O ':'A ')+w:'ESCOLHA O TIPO PRIMEIRO'}" aria-label="Buscar ${w.toLowerCase()} pelo nome" ${tipo&&!dis?'':'disabled'}><span id="${id}N"></span></div>
-    <ul role="listbox" id="${id}Lista" aria-label="${sv?'Serviços':'Lentes'} disponíveis"><li class="vazio">${tipo?'CARREGANDO '+ws+' DA BRASLAB…':'ESCOLHA O TIPO NA BRASLAB PARA VER AS LENTES.'}</li></ul></div></div>
+    <ul role="listbox" id="${id}Lista" aria-label="${sv?'Serviços':'Lentes'} disponíveis"><li class="vazio">${tipo?'CARREGANDO '+ws+(tipo===HKP||tipo===HKT?'…':' DA BRASLAB…'):'ESCOLHA O TIPO NA BRASLAB PARA VER AS LENTES.'}</li></ul></div></div>
     <div class="pickSel" id="${id}Sel"></div>`;
 }
 async function ligarPick(id,tipo,valor,aoEscolher){
@@ -497,12 +524,11 @@ function blocoEspecial(p){
       ${['VISÃO SIMPLES','MULTIFOCAL ACABADO'].includes(s.tipo)?'':`<div class="fld" style="flex-basis:100%"><label for="eServBusca">SERVIÇO / TRATAMENTO DA BRASLAB (EX.: AR AZUL) · CLIQUE PARA ESCOLHER</label>${pickHTML('eServ',SERV,s.servico,false)}</div>`}
       <div class="fld" style="flex-basis:100%"><label for="eProdBusca">LENTE · TODAS AS LENTES DA BRASLAB DESTE TIPO · CLIQUE PARA ESCOLHER</label>${pickHTML('eProd',s.tipo,s.produto,false)}</div>`
       :`
-      <div class="fld"><label for="eLinha">LINHA</label><select id="eLinha">${opt(HAYTEK_LINHAS,s.linha)}</select></div>
-      <div class="fld"><label for="eMat">ÍNDICE / MATERIAL</label><select id="eMat">${opt(HAYTEK_MAT,s.material)}</select></div>
-      <div class="fld"><label for="eTrat">TRATAMENTO</label><select id="eTrat">${opt(HAYTEK_TRAT,s.tratamento)}</select></div>`}
+      <div class="fld" style="flex-basis:100%"><label for="eHkProdBusca">LENTE · TODAS AS LENTES SURFAÇADAS DA HAYTEK (LINHA E ÍNDICE) · CLIQUE PARA ESCOLHER</label>${pickHTML('eHkProd',HKP,s.produto,false)}</div>
+      <div class="fld" style="flex-basis:100%"><label for="eHkTratBusca">TRATAMENTO DA HAYTEK · CLIQUE PARA ESCOLHER</label>${pickHTML('eHkTrat',HKT,s.tratamento,false)}</div>`}
     </div>
     ${s.lab==='BRASLAB'?(()=>{const sg=sugestoesEsp(p);return sg.length?`<div style="margin-top:12px"><div class="muted">SUGERIDAS PELAS REGRAS (CLIQUE PARA USAR)</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">${sg.map((x,i)=>`<button type="button" class="chip" data-sug="${i}" aria-pressed="${s.produto===x.produto&&s.tipo===x.tipo}" style="text-align:left;line-height:1.3"><strong>${esc(x.produto)}</strong><br><span style="font-size:12px;font-weight:400">${esc(x.tipo)} · ${esc(x.origem)}</span></button>`).join('')}</div></div>`:'<div class="muted" style="margin-top:12px">NENHUMA REGRA PARA ESTA LENTE: ESCOLHA NO CATÁLOGO.</div>';})()
-      :(()=>{const h=haytekSugerida(p);const igual=h.linha===s.linha&&h.material===s.material&&h.tratamento===s.tratamento;return `<div style="margin-top:12px"><div class="muted">SUGERIDA PELA REGRA DA HAYTEK (CLIQUE PARA USAR)</div><div style="margin-top:4px"><button type="button" class="chip" id="sugHaytek" aria-pressed="${igual}"><strong>${esc(h.linha+' '+h.material)}</strong> · ${esc(h.tratamento)}</button></div></div>`;})()}
+      :(()=>{const h=haytekSugerida(p);const igual=h.produto===s.produto&&h.tratamento===s.tratamento;return `<div style="margin-top:12px"><div class="muted">SUGERIDA PELA REGRA DA HAYTEK (CLIQUE PARA USAR)</div><div style="margin-top:4px"><button type="button" class="chip" id="sugHaytek" aria-pressed="${igual}"><strong>${esc(h.produto)}</strong> · ${esc(h.tratamento)}</button></div></div>`;})()}
     <div class="ovf" style="margin-top:12px"><table class="rx"><thead><tr><th></th>${ks.map(k=>`<th>${rk[k]}</th>`).join('')}</tr></thead><tbody>${lin('OD')}${lin('OE')}</tbody></table></div>
     <p class="muted" style="margin:4px 0 0">EM DESTAQUE O QUE VOCÊ MUDOU EM RELAÇÃO À CONFERÊNCIA. O PDV NÃO É ALTERADO.</p>
     <div class="fld" style="margin-top:12px"><label for="eObs">OBSERVAÇÃO PARA O LABORATÓRIO</label><input id="eObs" value="${esc(s.obs)}" placeholder="OPCIONAL"></div>
@@ -525,7 +551,9 @@ function sugestoesEsp(p){
 function haytekSugerida(p){const a=lenteAttr(p),t=String(a.tratamento||'').toUpperCase(),idx=String(a.indice||'');
   const temAR=/\bAR\b|ANTIRREFLEXO/.test(t)||/ANTIRREFLEXO/.test(String(p.lente_pdv||'').toUpperCase());
   let mat=idx==='1.59'?'1.59 POLI':'1.56';if(/BLUE|FILTRO AZUL/.test(t))mat+=' FILTRO AZUL';if(/FOTO/.test(t))mat+=' FOTOSSENSIVEL';
-  return {linha:'HAYTEK GO!',material:HAYTEK_MAT.includes(mat)?mat:'1.56',tratamento:temAR?'ANTIRREFLEXO VERDE':'ANTIRRISCO'};}
+  const H=(REGRAS.haytek||{}),sku=(H.skus||{})[mat]||'',nome=(HK_CAT.find(x=>x.sku===sku)||{}).nome||'';
+  const trat=temAR?String(H.tratamento_antirreflexo||'Antirreflexo Verde').toUpperCase():String(H.tratamento_incolor||'Antirrisco').toUpperCase();
+  return {linha:'HAYTEK GO!',material:HAYTEK_MAT.includes(mat)?mat:'1.56',produto:nome||('HAYTEK GO! '+mat),sku,tratamento:HAYTEK_TRAT.includes(trat)?trat:trat};}
 function resumoManual(p){
   const r=o=>(p.receita||[]).find(x=>x.olho===o)||{},f=v=>v==null||v===''?'—':sinal(v);
   const lin=o=>{const x=r(o);return `<tr><td style="font-weight:700">${o}</td><td>${f(x.esf)}</td><td>${f(x.cil)}</td><td>${x.eixo??'—'}</td><td>${f(x.ad)}</td><td>${x.dnp??'—'}</td><td>${x.alt??'—'}</td></tr>`;};
@@ -543,13 +571,16 @@ function ligarEspecial(){
     ch('eLab','lab');{const e=document.getElementById('eTipo');if(e)e.onchange=()=>{s.tipo=e.value;s.produto='';desenharDetalhe();};}
     document.querySelectorAll('[data-sug]').forEach(b=>b.onclick=()=>{const x=sugestoesEsp(p)[Number(b.dataset.sug)];s.tipo=x.tipo;s.produto=x.produto;desenharDetalhe();});
     on('sugHaytek',()=>{Object.assign(s,haytekSugerida(p));desenharDetalhe();});
-    if(s.lab==='BRASLAB')ligarPick('eProd',s.tipo,s.produto,v=>{s.produto=v;});ligarPick('eServ',SERV,s.servico,v=>{s.servico=v;});ch('eLinha','linha');ch('eMat','material');ch('eTrat','tratamento');ch('eObs','obs');
+    if(s.lab==='BRASLAB'){ligarPick('eProd',s.tipo,s.produto,v=>{s.produto=v;});ligarPick('eServ',SERV,s.servico,v=>{s.servico=v;});}
+    else{ligarPick('eHkProd',HKP,s.produto,v=>{s.produto=v;s.sku=hkSku(v);});ligarPick('eHkTrat',HKT,s.tratamento,v=>{s.tratamento=v;});}
+    ch('eObs','obs');
     document.querySelectorAll('[data-eo]').forEach(i=>i.onchange=()=>{let r=s.receita.find(x=>x.olho===i.dataset.eo);if(!r){r={olho:i.dataset.eo};s.receita.push(r);}
       const v=String(i.value).trim().replace(',','.');r[i.dataset.ek]=v===''?null:Number(v);desenharDetalhe();});
     on('espPedir',()=>{
       if(s.lab==='BRASLAB'&&(!s.tipo||!s.produto)){toast('ESCOLHA O TIPO E O PRODUTO DA BRASLAB.');return;}
+      if(s.lab==='HAYTEK'){if(!s.produto||!s.tratamento){toast('ESCOLHA A LENTE E O TRATAMENTO DA HAYTEK.');return;}s.sku=s.sku||hkSku(s.produto);}
       RASC.especial={modo:'AJUSTADO',...s,por:(U.n||U.u).toUpperCase(),em:new Date().toISOString()};
-      salvar('APROVADO','PEDIDO ESPECIAL AJUSTADO: '+(s.lab==='HAYTEK'?s.linha+' '+s.material+' · '+s.tratamento:s.produto));});
+      salvar('APROVADO','PEDIDO ESPECIAL AJUSTADO: '+(s.lab==='HAYTEK'?(s.produto||s.linha+' '+s.material)+' · '+s.tratamento:s.produto));});
   }
   on('mDesiste',()=>{RASC.especial=null;salvar('AGUARDANDO_APROVACAO','DESISTIU DO PEDIDO MANUAL');});
   on('mEnviado',()=>{const n=up(($('#mNum')||{}).value||'');if(!n){toast('INFORME O Nº DO PEDIDO NO LABORATÓRIO.');return;}
@@ -751,7 +782,7 @@ function prontaDe(p){
 }
 function regraDe(p){
   if(['ENVIADO','ENTREGUE'].includes(p.status)&&p.braslab_produto)return {via:'',feito:true,tipo:p.braslab_tipo,produto:p.braslab_produto};
-  const e=p.especial;if(e&&e.modo==='AJUSTADO')return {via:e.lab==='HAYTEK'?'HAYTEK':'BRASLAB',especial:true,tipo:e.tipo,produto:e.lab==='HAYTEK'?(e.linha+' '+e.material+' · '+e.tratamento):e.produto};
+  const e=p.especial;if(e&&e.modo==='AJUSTADO')return {via:e.lab==='HAYTEK'?'HAYTEK':'BRASLAB',especial:true,tipo:e.tipo,produto:e.lab==='HAYTEK'?((e.produto||e.linha+' '+e.material)+' · '+e.tratamento):e.produto};
   const pr=prontaDe(p);
   const porOlho=base=>{const rx=(p.receita||[]).filter(x=>x.olho);const l=rx.map(x=>({o:x.olho,l:lenteDoOlho(base,x.cil)}));
     if(!l.length||new Set(l.map(x=>x.l)).size===1&&l[0].l)return l.length?l[0].l:base;return l.map(x=>x.o+': '+(x.l||'SEM REGRA DE CILÍNDRICO ALTO PARA '+base)).join(' · ');};
@@ -913,6 +944,35 @@ function trocarImg(n,arq){
 const linhas=v=>String(v||'').split('\n').map(x=>x.trim().toUpperCase()).filter(Boolean);
 const TIPOS_OS=['VISÃO SIMPLES','MULTIFOCAL'];
 let RL=[];
+// regra da Haytek (robo_regras.haytek) — editável aqui; o robô lê a mesma regra
+let HK={};
+const HK_TRAT=['Antirrisco','Antirrisco Tingível','Antirreflexo Verde','Antirreflexo Azul','Antirreflexo Premium Verde','Antirreflexo Premium Azul'];
+const nBR=v=>v==null||v===''?'':Number(v).toFixed(2).replace('.',',');
+const lerNum=v=>{const n=Number(String(v||'').replace(',','.'));return Number.isFinite(n)&&String(v).trim()!==''?n:null;};
+function linhaHk(tab,k,v,i){return `<tr data-i="${i}"><td><input data-k="k" value="${esc(k)}" aria-label="${tab==='s'?'Material':'Modelo da loja'}"></td><td><input data-k="v" value="${esc(v)}" aria-label="${tab==='s'?'Código Haytek':'Modelo Haytek'}"></td><td><button type="button" class="btn min" data-hkrm="${tab}${i}">REMOVER</button></td></tr>`;}
+function lerHkTab(id){const o={};document.querySelectorAll('#'+id+' tr[data-i]').forEach(tr=>{const k=up(tr.querySelector('[data-k="k"]').value).trim(),v=up(tr.querySelector('[data-k="v"]').value).trim();if(k&&v)o[k]=v;});return o;}
+function desenharHk(){
+  const h=HK||{},q=h.quando||{};
+  $('#hkAtivo').value=h.ativo===false?'0':'1';$('#hkAdAbaixo').value=nBR(q.adicao_abaixo??1);$('#hkAdAcima').value=nBR(q.adicao_acima??3);
+  $('#hkMin').value=nBR(h.valor_minimo??400);$('#hkDireto').value=(h.direto_indices||['1.56']).join('; ');$('#hkLinha').value=h.linha||'Haytek Go!';
+  const op=(sel,v)=>HK_TRAT.map(t=>`<option${t.toUpperCase()===String(v||'').toUpperCase()?' selected':''}>${t}</option>`).join('');
+  $('#hkTratAR').innerHTML=op('ar',h.tratamento_antirreflexo||'Antirreflexo Verde');$('#hkTratInc').innerHTML=op('in',h.tratamento_incolor||'Antirrisco');
+  $('#hkFrete').value=h.frete||'Entrega Haytek';$('#hkPag').value=h.pagamento||'30 DIAS FATURADO';
+  $('#hkSkus').innerHTML=Object.entries(h.skus||{}).map(([k,v],i)=>linhaHk('s',k,v,i)).join('');
+  $('#hkMods').innerHTML=Object.entries(h.modelos||{}).map(([k,v],i)=>linhaHk('m',k,v,i)).join('');
+  document.querySelectorAll('[data-hkrm]').forEach(b=>b.onclick=()=>b.closest('tr').remove());
+  $('#hkSkuNovo').onclick=()=>$('#hkSkus').insertAdjacentHTML('beforeend',linhaHk('s','','',Date.now()));
+  $('#hkModNovo').onclick=()=>$('#hkMods').insertAdjacentHTML('beforeend',linhaHk('m','','',Date.now()));
+  $('#hkSalvar').onclick=()=>{
+    const ab=lerNum($('#hkAdAbaixo').value),ac=lerNum($('#hkAdAcima').value),mn=lerNum($('#hkMin').value);
+    if(ab==null||ac==null||mn==null){toast('PREENCHA ADIÇÃO ABAIXO, ADIÇÃO ACIMA E VENDA MÍNIMA.');return;}
+    const v={...HK,ativo:$('#hkAtivo').value==='1',quando:{...(HK.quando||{}),tipo:'MULTIFOCAL',adicao_abaixo:ab,adicao_acima:ac},valor_minimo:mn,direto_valor_acima:mn,abaixo_minimo:'NAO_PEDIR',
+      direto_indices:$('#hkDireto').value.split(/[;,]/).map(x=>x.trim().replace(',','.')).filter(Boolean),linha:$('#hkLinha').value.trim(),
+      tratamento_antirreflexo:$('#hkTratAR').value,tratamento_incolor:$('#hkTratInc').value,frete:$('#hkFrete').value.trim(),pagamento:$('#hkPag').value.trim(),
+      skus:lerHkTab('hkSkus'),modelos:lerHkTab('hkMods')};
+    v.modelos=Object.fromEntries(Object.entries(v.modelos).map(([k,x])=>[k,String(x).replace(/^#/,'').padStart(2,'0')]));
+    gravarRegra('haytek',v,'REGRA DA HAYTEK SALVA');};
+}
 // regras de cilíndrico alto (robo_regras.cil_alto): [{base, acima, produto}]
 let CA=[];
 const fmtCil=v=>v==null||v===''?'':Number(v).toFixed(2).replace('.',',');
@@ -1000,7 +1060,7 @@ async function carregarRegras(){
   try{const l=await api('robo_regras?select=chave,valor,atualizado_por,updated_at');const R={};(l||[]).forEach(x=>R[x.chave]=x);
     $('#rMulti').value=(R.multifocal_prioridade?.valor||[]).join('\n');$('#rAR').value=R.servico_antirreflexo?.valor||'';
     $('#rARid').value=(R.antirreflexo_identifica?.valor||[]).join('\n');
-    RL=(R.regras_lente?.valor||[]);desenharRl();CA=(R.cil_alto?.valor||[]);desenharCa();
+    RL=(R.regras_lente?.valor||[]);desenharRl();CA=(R.cil_alto?.valor||[]);desenharCa();HK=(R.haytek?.valor||{});desenharHk();catalogo(HKP);if(R.haytek)$('#hkQuem').textContent='ÚLTIMA ALTERAÇÃO: '+(R.haytek.atualizado_por||'')+' · '+new Date(R.haytek.updated_at).toLocaleString('pt-BR');
     const G=R.grau_armacao?.valor||{};$('#gEsf').value=G.esf_acima??'';$('#gCil').value=G.cil_acima??'';$('#gIdx').value=G.indice_grau_alto??'';
     $('#gZilo').value=G.zilo_esf_167??'';$('#gMultiZilo').value=G.multifocal_zilo_indice??'';$('#gMultiMetal').value=G.multifocal_metal_indice??'';$('#gPoli').value=(G.armacao_poli||[]).join('\n');
     const u=R.multifocal_prioridade;$('#rInfo').textContent=u?'ÚLTIMA ALTERAÇÃO: '+(u.atualizado_por||'')+' · '+new Date(u.updated_at).toLocaleString('pt-BR'):'';
