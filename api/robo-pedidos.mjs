@@ -763,7 +763,17 @@ async function haytekPreencher(p, R) {
     await sm.scrollIntoViewIfNeeded().catch(() => {}); await sm.click().catch(() => {}); await page.waitForTimeout(2000)
     // a janela "Escolha o modelo aproximado" mostra os modelos #01, #02… em ordem: clica no da regra
     const mods = await page.evaluate((n) => {
-      const tit = [...document.querySelectorAll('h1,h2,h3,h4,h5,p,div,span')].find((e) => e.childElementCount === 0 && /Escolha o modelo aproximado/i.test(e.textContent))
+      const titulos = [...document.querySelectorAll('h1,h2,h3,h4,h5,p,div,span')].filter((e) => e.childElementCount === 0 && /Escolha o modelo aproximado/i.test(e.textContent) && e.offsetParent)
+      const tit = titulos[titulos.length - 1]   // o da janela aberta (o da página vem antes)
+      // 1º tenta pelo número escrito (#08)
+      const cod = '#' + String(n).padStart(2, '0')
+      const txt = [...document.querySelectorAll('*')].filter((e) => e.childElementCount === 0 && e.offsetParent && (e.textContent || '').trim() === cod)
+      if (txt.length) { const c = txt[txt.length - 1].closest('button,[role=button],a,label,li,div') || txt[txt.length - 1]; c.click(); return { ok: true, escolhido: cod, por: 'texto' } }
+      if (tit) { let caixa = tit; for (let i = 0; i < 4 && caixa.parentElement; i++) caixa = caixa.parentElement
+        const limpo = caixa.outerHTML.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/data:image[^"]+/g, 'data').replace(/\s+/g, ' ')
+        const alvos = [...caixa.querySelectorAll('button,[role=button],img,li,label')].filter((e) => e.offsetParent)
+        if (alvos.length >= 13 && alvos[n - 1]) { alvos[n - 1].click(); return { ok: true, escolhido: 'item ' + n + ' de ' + alvos.length, por: 'posição', html: limpo.slice(0, 1500) } }
+        return { ok: false, msg: 'não achei o modelo ' + cod, alvos: alvos.length, html: limpo.slice(0, 2500) } }
       let box = tit; while (box && box.querySelectorAll('img').length < 6) box = box.parentElement
       if (!box) return { ok: false, msg: 'janela de modelos não achada' }
       const imgs = [...box.querySelectorAll('img')].filter((i) => i.offsetParent || true)
