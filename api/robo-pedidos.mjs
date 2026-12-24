@@ -914,14 +914,25 @@ async function haytekCatalogo() {
     return [...vis].map(([sku, nome]) => ({ sku, nome }))
   }).catch(() => [])
   anota(`haytek catálogo: ${itens.length} produtos · ex.: ` + JSON.stringify(itens.slice(0, 8)))
-  // nomes completos: abre cada produto sem nome e lê o título da tela (só leitura)
-  for (const it of itens.filter((x) => !/Haytek/i.test(x.nome)).slice(0, 80)) {
-    await page.goto(`${HAYTEK}/admin/surfacado/empenho/${it.sku}`, { waitUntil: 'domcontentloaded' }).catch(() => {})
-    for (let i = 0; i < 15; i++) { const t = await page.evaluate(() => (document.body.innerText.match(/Haytek[^\n]{0,30}Freeform[^\n]{0,50}/) || [''])[0]).catch(() => ''); if (t) { it.nome = t.trim(); break } await page.waitForTimeout(700) }
+  // nomes completos: abre cada produto ainda sem nome e lê o título (só leitura). Guarda aos poucos: cada chamada continua de onde parou
+  const ini = Date.now()
+  const antes = ((((await adm('robo_regras?select=valor&chave=eq.haytek_catalogo'))[0] || {}).valor || {}).produtos || [])
+  const nomeDe = new Map(antes.filter((x) => /HAYTEK/i.test(x.nome)).map((x) => [x.sku, x.nome]))
+  for (const it of itens) if (!/Haytek/i.test(it.nome) && nomeDe.has(it.sku)) it.nome = nomeDe.get(it.sku)
+  const guardar = async () => {
+    const lista = itens.filter((x) => x.sku).map((x) => ({ sku: x.sku, nome: String(x.nome || x.sku).toUpperCase().replace(/\s+/g, ' ').trim() }))
+    await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ chave: 'haytek_catalogo', valor: { atualizado: new Date().toISOString(), produtos: lista, faltam: lista.filter((x) => !/HAYTEK/.test(x.nome)).length }, descricao: 'Lentes surfaçadas da Haytek lidas pelo robô (pedido especial)', atualizado_por: 'ROBÔ' }]) })
+    return lista
   }
-  const lista = itens.filter((x) => x.sku).map((x) => ({ sku: x.sku, nome: String(x.nome || x.sku).toUpperCase().replace(/\s+/g, ' ').trim() }))
-  await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify([{ chave: 'haytek_catalogo', valor: { atualizado: new Date().toISOString(), produtos: lista }, descricao: 'Lentes surfaçadas da Haytek lidas pelo robô (pedido especial)', atualizado_por: 'ROBÔ' }]) })
+  let n = 0
+  for (const it of itens.filter((x) => !/Haytek/i.test(x.nome))) {
+    if (Date.now() - ini > 150000) break
+    await page.goto(`${HAYTEK}/admin/surfacado/empenho/${it.sku}`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+    for (let i = 0; i < 12; i++) { const t = await page.evaluate(() => (document.body.innerText.match(/Haytek[^\n]{0,30}Freeform[^\n]{0,50}/) || [''])[0]).catch(() => ''); if (t) { it.nome = t.trim(); break } await page.waitForTimeout(600) }
+    if (++n % 8 === 0) await guardar()
+  }
+  const lista = await guardar()
   anota('haytek catálogo guardado: ' + lista.length)
   return { produtos: lista.length }
 }
