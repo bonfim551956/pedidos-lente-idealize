@@ -690,14 +690,17 @@ function haytekDecisao(p, R) {
   const valor = Number(p.valor_venda || 0), minimo = Number(H.valor_minimo ?? 400)
   let acao = 'PEDIR'
   if (valor < minimo) acao = 'NAO_PEDIR'
-  else if (!(H.direto_indices || ['1.56']).includes(idx)) acao = 'APROVAR'
-  return { vai: true, acao, idx, material: mat, sku, tratamento: temAR ? (H.tratamento_antirreflexo || 'Antirreflexo Verde') : (H.tratamento_incolor || 'Antirrisco'), valor, minimo, modelo: (H.modelos || {})[String(p.arm_modelo || '')] }
+  // pede direto só a 1.56 comum (com antirreflexo ou incolor) — Diego 24/12/2026; fotossensível, filtro azul e outros índices: diretor escolhe no pedido especial
+  else if (!(H.direto_indices || ['1.56']).includes(idx) || mat !== (idx === '1.59' ? '1.59 POLI' : idx)) acao = 'ESCOLHER'
+  return { vai: true, acao, idx, material: mat, linha: H.linha, sku, tratamento: temAR ? (H.tratamento_antirreflexo || 'Antirreflexo Verde') : (H.tratamento_incolor || 'Antirrisco'), valor, minimo, modelo: (H.modelos || {})[String(p.arm_modelo || '')] }
 }
 async function haytekPreencher(p, R) {
   const d = haytekDecisao(p, R)
   anota('haytek decisão: ' + JSON.stringify(d))
   if (!d.vai) throw new Error('Este pedido não se encaixa na regra da Haytek (multifocal com adição abaixo de 1,00 ou acima de 3,00).')
+  if (d.acao === 'ESCOLHER' && !p._haytekEspecial) throw new Error('HAYTEK: a lente não é 1.56 comum (com antirreflexo ou incolor) — escolha a lente e o tratamento da Haytek no PEDIDO ESPECIAL. Nada foi pedido.')
   if (d.acao === 'NAO_PEDIR') throw new Error(`VENDA ABAIXO DE R$ ${d.minimo.toFixed(2).replace('.', ',')} — NÃO PEDIR NA HAYTEK (venda R$ ${d.valor.toFixed(2).replace('.', ',')}).`)
+  if (p._haytekEspecial) { const e = p._haytekEspecial; if (e.sku) d.sku = e.sku; if (e.tratamento) d.tratamento = e.tratamento; d.acao = 'PEDIR'; anota('haytek pedido especial: ' + JSON.stringify(e)) }
   if (!d.sku) throw new Error('Sem código Haytek para o material ' + d.material + ' (Cadastros → Haytek).')
   await haytekEntrar()
   await haytekEmpresa((R.haytek || {}).empresa || 'SP3485')
@@ -892,6 +895,37 @@ async function haytekLimparCarrinho() {
   } finally { haytekCarrinho = false }
 }
 
+// catálogo das lentes surfaçadas da Haytek (para a caixa de escolha do pedido especial): código + nome de cada produto
+async function haytekCatalogo() {
+  await page.goto(`${HAYTEK}/admin/surfacado`, { waitUntil: 'domcontentloaded' })
+  for (let i = 0; i < 25; i++) { if (await page.locator('a[href*="/surfacado/empenho/"]').count()) break; await page.waitForTimeout(1000) }
+  await page.waitForTimeout(2000)
+  // cada linha (Go!, Light…) abre a lista dos materiais; clica em todas para os links aparecerem
+  const linhas = await page.locator('button').filter({ hasText: /^\s*Haytek /i }).count()
+  for (let i = 0; i < linhas; i++) { await page.locator('button').filter({ hasText: /^\s*Haytek /i }).nth(i).click().catch(() => {}); await page.waitForTimeout(1200) }
+  const itens = await page.evaluate(() => {
+    const vis = new Map()
+    for (const a of document.querySelectorAll('a[href*="/surfacado/empenho/"]')) {
+      const sku = a.getAttribute('href').split('/').pop()
+      let t = (a.innerText || a.getAttribute('title') || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()
+      if (!t) { let b = a; for (let k = 0; k < 4 && b && !t; k++) { b = b.parentElement; t = (b?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120) } }
+      if (sku && !vis.has(sku)) vis.set(sku, t)
+    }
+    return [...vis].map(([sku, nome]) => ({ sku, nome }))
+  }).catch(() => [])
+  anota(`haytek catálogo: ${itens.length} produtos · ex.: ` + JSON.stringify(itens.slice(0, 8)))
+  // nomes completos: abre cada produto sem nome e lê o título da tela (só leitura)
+  for (const it of itens.filter((x) => !/Haytek/i.test(x.nome)).slice(0, 80)) {
+    await page.goto(`${HAYTEK}/admin/surfacado/empenho/${it.sku}`, { waitUntil: 'domcontentloaded' }).catch(() => {})
+    for (let i = 0; i < 15; i++) { const t = await page.evaluate(() => (document.body.innerText.match(/Haytek[^\n]{0,30}Freeform[^\n]{0,50}/) || [''])[0]).catch(() => ''); if (t) { it.nome = t.trim(); break } await page.waitForTimeout(700) }
+  }
+  const lista = itens.filter((x) => x.sku).map((x) => ({ sku: x.sku, nome: String(x.nome || x.sku).toUpperCase().replace(/\s+/g, ' ').trim() }))
+  await adm('robo_regras?on_conflict=chave', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ chave: 'haytek_catalogo', valor: { atualizado: new Date().toISOString(), produtos: lista }, descricao: 'Lentes surfaçadas da Haytek lidas pelo robô (pedido especial)', atualizado_por: 'ROBÔ' }]) })
+  anota('haytek catálogo guardado: ' + lista.length)
+  return { produtos: lista.length }
+}
+
 // só leitura: acha na tela tudo que fala de clip-on (campo, rótulo, opções) para mapear a regra
 async function mapearClipon(onde) {
   const r = await page.evaluate(() => {
@@ -929,7 +963,7 @@ async function fazer(p, R) {
   // PEDIDO ESPECIAL (ajustado pelo diretor na tela): pede exatamente o que foi ajustado, sem regras
   const esp = p.especial && p.especial.modo === 'AJUSTADO' ? p.especial : null
   if (esp) {
-    if (esp.lab === 'HAYTEK') throw new Error('Pedido especial na HAYTEK: o robô da Haytek ainda não está ligado. Use "Eu faço manual" ou peça ao Claude.')
+    if (esp.lab === 'HAYTEK') throw new Error('Pedido especial na HAYTEK: o robô já preenche a Haytek, mas o envio ainda não foi liberado (falta definir o último passo, o "Confirmar"). Peça à mão por enquanto. Nada foi pedido.')
     anota(`PEDIDO ESPECIAL ajustado por ${esp.por || '?'}: ${esp.tipo} · ${esp.produto}${esp.servico ? ' · ' + esp.servico : ''} (sem regras)`)
     if (Array.isArray(esp.receita) && esp.receita.length) p.receita = esp.receita
     if (esp.obs) p.observacao = [p.observacao, esp.obs].filter(Boolean).join(' · ')
@@ -942,6 +976,15 @@ async function fazer(p, R) {
     }
     p.braslab_tipo = ({ 'MULTIFOCAL': 'MULTIFOCAL', 'BIFOCAL': 'BIFOCAL', 'VISAO INTERMEDIARIA': 'INTERMEDIÁRIA', 'VISAO SIMPLES SURFACADO': 'VS SURFAÇADO' })[T] || (mf ? 'MULTIFOCAL' : 'VS SURFAÇADO')
     p.braslab_produto = esp.produto; p._servicoEspecial = esp.servico || ''
+  }
+  if (!esp && (R.haytek || {}).ativo !== false) {
+    const hd = haytekDecisao(p, R)
+    if (hd.vai) {
+      anota('regra da Haytek: ' + JSON.stringify(hd))
+      if (hd.acao === 'NAO_PEDIR') throw new Error(`VENDA ABAIXO DE R$ ${hd.minimo.toFixed(2).replace('.', ',')} — NÃO PEDIR NA HAYTEK (venda R$ ${hd.valor.toFixed(2).replace('.', ',')}). Nada foi pedido.`)
+      if (hd.acao === 'ESCOLHER') throw new Error('HAYTEK: adição fora da Braslab e a lente não é 1.56 comum (com antirreflexo ou incolor) — escolha a lente e o tratamento da Haytek no PEDIDO ESPECIAL. Nada foi pedido.')
+      throw new Error(`HAYTEK: vai para ${hd.linha || 'Haytek Go!'} ${hd.material} · ${hd.tratamento}. O robô já preenche a Haytek, mas o envio ainda não foi liberado (falta definir o último passo, o "Confirmar"). Peça à mão por enquanto. Nada foi pedido.`)
+    }
   }
   const pronta = esp ? null : escolherPronta(p, R)
   if (pronta) return fazerPronta(p, R, pronta)
@@ -1428,7 +1471,11 @@ async function principal(token) {
     await abrir()
     let out
     try {
-      if (th.modo === 'limpar') {
+      if (th.modo === 'catalogo') {
+        passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0; soLeitura = true; modoEnvio = false
+        await haytekEntrar(); await haytekEmpresa((R.haytek || {}).empresa || 'SP3485')
+        out = { ...(await haytekCatalogo()), bloqueadas: [...new Set(bloqueadas)] }
+      } else if (th.modo === 'limpar') {
         passos.length = 0; prints.length = 0; rede.length = 0; bloqueadas.length = 0; soLeitura = true; modoEnvio = false
         await haytekEntrar(); await haytekEmpresa((R.haytek || {}).empresa || 'SP3485')
         out = { ...(await haytekLimparCarrinho()), bloqueadas: [...new Set(bloqueadas)], rede: [...new Set(rede)].slice(0, 60) }
